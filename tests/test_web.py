@@ -169,15 +169,45 @@ def _rects_overlap(left, right):
     return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
 
 
+def test_minigames_title_button_fits_phone_screens_at_dpr_3():
+    """Portrait and landscape phone titles keep Minigames clear of the other buttons."""
+    for css_w, css_h in ((390, 844), (844, 390)):
+        dpr = 3
+        width, height = css_w * dpr, css_h * dpr
+        touch = 48 * dpr
+        insets = (47 * dpr, 0, 34 * dpr, 0)
+        buttons = title_buttons(
+            width, height, touch, insets,
+            measure=lambda label, scale=dpr: len(label) * 9 * scale,
+        )
+        labels = [button["label"] for button in buttons]
+        assert labels == ["Tap to start", "New world", "Minigames"]
+        minigames = next(button for button in buttons if button["label"] == "Minigames")
+        mx, my, mw, mh = minigames["rect"]
+        assert mw >= 48 * dpr and mh >= 48 * dpr
+        pad = 8 * dpr
+        assert mx >= insets[3] + pad - 1
+        assert my >= insets[0] + pad - 1
+        assert mx + mw <= width - insets[1] - pad + 1
+        assert my + mh <= height - insets[2] - pad + 1
+        for button in buttons:
+            if button["label"] == "Minigames":
+                continue
+            assert not _rects_overlap(minigames["rect"], button["rect"])
+
+
 def test_title_buttons_are_large_and_tappable():
     for width, height in ((390, 844), (844, 390)):
         buttons = title_buttons(width, height, 48)
         labels = [button["label"] for button in buttons]
-        assert labels == ["Tap to start", "New world"]
+        assert labels == ["Tap to start", "New world", "Minigames"]
         for button in buttons:
             assert button["rect"][2] >= 48
             assert button["rect"][3] >= 48
             assert hit_button(buttons, button["rect"][0] + 4, button["rect"][1] + 4) == button["label"]
+        for index, button in enumerate(buttons):
+            for other in buttons[index + 1:]:
+                assert not _rects_overlap(button["rect"], other["rect"])
 
 
 def test_buttons_fit_every_phone_size_and_pixel_ratio():
@@ -194,7 +224,7 @@ def test_buttons_fit_every_phone_size_and_pixel_ratio():
                     width, height, touch, insets,
                     measure=lambda label, scale=dpr: len(label) * 9 * scale,
                 )
-                assert [button["label"] for button in buttons] == ["Tap to start", "New world"]
+                assert [button["label"] for button in buttons] == ["Tap to start", "New world", "Minigames"]
                 for button in buttons:
                     x, y, w, h = button["rect"]
                     assert h >= 48 * dpr
@@ -204,7 +234,9 @@ def test_buttons_fit_every_phone_size_and_pixel_ratio():
                     assert x + w <= width - insets[1] - pad + 1
                     assert y + h <= height - insets[2] - pad + 1
                     assert len(button["label"]) * 9 * dpr <= w
-                assert not _rects_overlap(buttons[0]["rect"], buttons[1]["rect"])
+                for index, button in enumerate(buttons):
+                    for other in buttons[index + 1:]:
+                        assert not _rects_overlap(button["rect"], other["rect"])
 
                 layout = choose_layout(width, height, touch, insets)
                 play = play_buttons(layout, "world", touch)

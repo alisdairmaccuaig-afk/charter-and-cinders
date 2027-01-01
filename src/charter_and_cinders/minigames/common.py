@@ -6,7 +6,10 @@ window size, so a phone in portrait and a wide desktop window both work.
 
 from __future__ import annotations
 
+import json
 import os
+import sys
+import time
 from importlib.resources import files
 
 import pygame
@@ -34,6 +37,7 @@ WATER = (70, 130, 170)
 FONT_PATH = str(files("charter_and_cinders").joinpath("fonts", "DejaVuSansMono.ttf"))
 
 _fonts = {}
+_ignore_mouse_after_touch = False
 
 
 def prepare_pygame():
@@ -273,6 +277,88 @@ def open_window(size=(960, 640)):
     flags = pygame.RESIZABLE
     screen = pygame.display.set_mode(size, flags)
     return screen
+
+
+class FrameClock:
+    """Frame timer that works on the desktop and in pygbag.
+
+    pygbag's pygame has no pygame.time module, so this uses the ordinary clock.
+    """
+
+    def __init__(self):
+        self._last = time.monotonic()
+
+    def tick(self, _fps=60):
+        now = time.monotonic()
+        dt = now - self._last
+        self._last = now
+        if dt < 0:
+            return 0.0
+        if dt > 0.1:
+            return 0.1
+        return dt
+
+
+def ticks_ms():
+    """Milliseconds for simple animation. Avoids pygame.time in the browser."""
+    return int(time.monotonic() * 1000)
+
+
+def drain_browser_touches(pointer, size):
+    """Turn the page's touch queue into pointer taps.
+
+    The browser pygame build does not deliver finger events reliably, so the
+    page stores each touch. Desktop play does not use this queue.
+    """
+    global _ignore_mouse_after_touch
+    if sys.platform != "emscripten":
+        return False
+    try:
+        import platform
+        queue = platform.window.ccTouchQueue
+        if queue is None:
+            return False
+        raw = platform.window.JSON.stringify(queue)
+        items = json.loads(str(raw))
+        queue.length = 0
+    except Exception:
+        return False
+    if not items:
+        return False
+    _ignore_mouse_after_touch = True
+    width, height = size
+    for item in items:
+        kind = str(item.get("kind", ""))
+        x = float(item.get("x", 0))
+        y = float(item.get("y", 0))
+        # The queue already stores framebuffer pixels.
+        _ = (width, height)
+        if kind == "down":
+            pointer.pos = (x, y)
+            pointer.down = True
+            pointer.pressed = True
+            pointer._finger = True
+        elif kind == "move":
+            pointer.pos = (x, y)
+        elif kind == "up":
+            pointer.pos = (x, y)
+            pointer.down = False
+            pointer.released = True
+            pointer._finger = False
+    return True
+
+
+def handle_pointer_event(pointer, event, size):
+    """Mouse and finger events, skipping duplicates after a browser touch."""
+    if sys.platform == "emscripten" and event.type in (
+        pygame.FINGERDOWN, pygame.FINGERMOTION, pygame.FINGERUP,
+    ):
+        return
+    if _ignore_mouse_after_touch and event.type in (
+        pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP, pygame.MOUSEMOTION,
+    ):
+        return
+    pointer.handle(event, size)
 
 
 def metal_colour(heat):

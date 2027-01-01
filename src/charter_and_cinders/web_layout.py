@@ -140,7 +140,8 @@ def title_buttons(width, height, touch_px=MIN_TOUCH_CSS_PX, insets=None, measure
     pixel ratio, so a 48 CSS px target stays 48 CSS px at every ratio.
     The painted menu is in the lower left of the artwork, so landscape puts
     the real buttons towards the lower right. Portrait stacks them in the
-    centre of a dimmed band at the bottom.
+    centre of a dimmed band at the bottom. Minigames sits with the other
+    title buttons so it can be tapped before numpy has loaded.
     """
     width = max(1, int(width))
     height = max(1, int(height))
@@ -151,7 +152,7 @@ def title_buttons(width, height, touch_px=MIN_TOUCH_CSS_PX, insets=None, measure
     pad = max(int(round(8 * scale)), 8)
     gap = max(int(round(12 * scale)), 8)
     button_h = int(max(touch_px, 48 * scale))
-    labels = ("Tap to start", "New world")
+    labels = ("Tap to start", "New world", "Minigames")
 
     def text_width(label):
         if measure is None:
@@ -167,25 +168,28 @@ def title_buttons(width, height, touch_px=MIN_TOUCH_CSS_PX, insets=None, measure
     safe_top = top + pad
     avail_w = max(1, safe_right - safe_left)
     portrait = height >= width
+    widths = [min(avail_w, width_for(label)) for label in labels]
+    row_w = sum(widths) + gap * (len(labels) - 1)
 
-    if portrait or width_for(labels[0]) + width_for(labels[1]) + gap > avail_w:
+    if portrait or row_w > avail_w:
         button_w = min(avail_w, max(width_for(label) for label in labels))
         x = safe_left + max(0, (avail_w - button_w) // 2)
-        total_h = button_h * 2 + gap
+        total_h = button_h * len(labels) + gap * (len(labels) - 1)
         start_y = max(safe_top, safe_bottom - total_h)
-        return [
-            {"label": labels[0], "rect": (x, start_y, button_w, button_h)},
-            {"label": labels[1], "rect": (x, start_y + button_h + gap, button_w, button_h)},
-        ]
+        buttons = []
+        for index, label in enumerate(labels):
+            y = start_y + index * (button_h + gap)
+            buttons.append({"label": label, "rect": (x, y, button_w, button_h)})
+        return buttons
 
-    widths = [min(avail_w, width_for(label)) for label in labels]
-    total = sum(widths) + gap
-    x = max(safe_left, safe_right - total)
+    x = max(safe_left, safe_right - row_w)
     y = max(safe_top, safe_bottom - button_h)
-    return [
-        {"label": labels[0], "rect": (x, y, widths[0], button_h)},
-        {"label": labels[1], "rect": (x + widths[0] + gap, y, widths[1], button_h)},
-    ]
+    buttons = []
+    cursor = x
+    for label, button_w in zip(labels, widths):
+        buttons.append({"label": label, "rect": (cursor, y, button_w, button_h)})
+        cursor += button_w + gap
+    return buttons
 
 
 def painted_menu_cover(width, height):

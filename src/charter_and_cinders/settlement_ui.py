@@ -477,6 +477,7 @@ def draw_help(console):
         "PgUp / PgDn     group pages",
         "T / Shift+T     one month / one year",
         "F2              full legend",
+        "F3              minigames",
         "F11             fullscreen",
         "M               mute or unmute sound",
         "R               new world (asks first)",
@@ -746,9 +747,9 @@ def _draw_cursor_footer(console, viewer):
 
 def draw_footer(console, viewer):
     if viewer.zoom == "local":
-        hints = "WASD Move  X Region  V Overlay  Tab Panel  F1 Help  M Mute  Esc Back"
+        hints = "WASD Move  X Region  V Overlay  F1 Help  F3 Games  M Mute  Esc Back"
     else:
-        hints = "WASD Move  Space Select  Z/X Zoom  [ ] Places  V Overlay  F1 Help  M Mute  Esc Back"
+        hints = "WASD Move  Z/X Zoom  V Overlay  F1 Help  F3 Games  M Mute  Esc Back"
     console.print(1, FOOTER_ROW, clip(hints, WINDOW_COLUMNS - 2), fg=TEXT, bg=STATUS_BG)
 
 

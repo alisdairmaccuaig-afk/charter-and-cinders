@@ -472,6 +472,20 @@ class WebGame:
         settlement_for_world_tile = web_info.settlement_for_world_tile
         world_settlement_tiles = web_info.world_settlement_tiles
 
+    async def open_minigames(self):
+        """Run the minigame launcher on this window, then return to the title.
+
+        The games use pygame only, so they can start before numpy has loaded.
+        """
+        from charter_and_cinders.minigames.launcher import run_launcher
+
+        self.phase = "minigames"
+        self.frame_key = None
+        await run_launcher(screen=self.screen, embedded=True)
+        self.phase = "title"
+        self.frame_key = None
+        self._refresh_metrics()
+
     async def start_world(self, seed):
         """Generate a world, showing a loading message while it works."""
         try:
@@ -712,19 +726,20 @@ class WebGame:
         shade = pygame.Surface((cover[2], cover[3]), pygame.SRCALPHA)
         shade.fill((8, 6, 6, 150))
         self.screen.blit(shade, (cover[0], cover[1]))
-        # Landscape still dims a band behind the buttons. Portrait leaves the
-        # fitted picture clear, apart from the painted menu cover above.
-        if width > height:
-            band_h = int(max(self.touch_px * 2.6, height * 0.22))
-            band = pygame.Surface((width, band_h), pygame.SRCALPHA)
-            band.fill((8, 6, 6, 170))
-            self.screen.blit(band, (0, height - band_h))
-
         font = _font(max(18, int(self.touch_px * 0.38)))
         self.title_button_list = title_buttons(
             width, height, self.touch_px, self._safe_insets(),
             measure=lambda value: font.size(value)[0],
         )
+        # Landscape still dims a band behind the buttons. Portrait leaves the
+        # fitted picture clear, apart from the painted menu cover above.
+        if width > height:
+            tops = [button["rect"][1] for button in self.title_button_list]
+            stacked = max(tops) - min(tops) > 1 if tops else False
+            band_h = int(max(self.touch_px * (4.2 if stacked else 2.6), height * 0.22))
+            band = pygame.Surface((width, band_h), pygame.SRCALPHA)
+            band.fill((8, 6, 6, 170))
+            self.screen.blit(band, (0, height - band_h))
         for button in self.title_button_list:
             x, y, w, h = button["rect"]
             pygame.draw.rect(self.screen, BUTTON, (x, y, w, h), border_radius=10)
@@ -1186,8 +1201,11 @@ class WebGame:
         if self.busy or self.phase == "loading":
             return
         if self.phase == "title":
-            # A tap anywhere starts the game. New world is the only different choice.
+            # A tap anywhere starts the game, except New world and Minigames.
             label = hit_button(self.title_button_list, x, y)
+            if label == "Minigames":
+                await self.open_minigames()
+                return
             # Start music without waiting. A slow or missing track must not hold the title.
             asyncio.create_task(self._start_music())
             seed = self.new_world() if label == "New world" else self.seed
@@ -1271,6 +1289,8 @@ class WebGame:
             return self.new_world()
         elif key == pygame.K_m:
             self.audio.toggle_mute()
+        elif key == pygame.K_F3:
+            return "minigames"
         if self.sim is not None and self.phase == "play":
             self.selected = settlement_for_world_tile(
                 self.sim.settlements, self.tile_x, self.tile_y, self.zoom, self.region,
@@ -1402,13 +1422,18 @@ class WebGame:
                         self._centre_on_tile(self.tile_x, self.tile_y)
                 elif event.type == pygame.KEYDOWN:
                     if self.phase == "title":
+                        if event.key == pygame.K_F3:
+                            await self.open_minigames()
+                            continue
                         if self.audio:
                             self.audio.play()
                         seed = self.new_world() if event.key == pygame.K_r else self.seed
                         await self.start_world(seed)
                     else:
                         new_seed = self.handle_keydown(event)
-                        if new_seed is not None:
+                        if new_seed == "minigames":
+                            await self.open_minigames()
+                        elif new_seed is not None:
                             await self.start_world(new_seed)
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                     if not self._ignore_mouse_after_touch():

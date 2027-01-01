@@ -17,11 +17,14 @@ from charter_and_cinders.minigames.common import (
     WOOD,
     WOOD_DARK,
     Button,
+    FrameClock,
     Pointer,
+    drain_browser_touches,
     draw_panel,
     draw_text,
     draw_title_card,
     draw_wrapped,
+    handle_pointer_event,
     is_portrait,
     open_window,
     play_named_sfx,
@@ -274,12 +277,13 @@ async def run_tavern_dice(screen=None, embedded=False):
         prepare_pygame()
         screen = open_window()
     game = TavernDiceScreen()
-    clock = pygame.time.Clock()
+    clock = FrameClock()
     running = True
     while running:
-        dt = clock.tick(60) / 1000.0
+        dt = clock.tick(60)
         size = screen.get_size()
         game.pointer.begin_frame()
+        drain_browser_touches(game.pointer, size)
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
@@ -288,7 +292,7 @@ async def run_tavern_dice(screen=None, embedded=False):
             elif event.type == pygame.VIDEORESIZE and own_window:
                 screen = pygame.display.set_mode(event.size, pygame.RESIZABLE)
             else:
-                game.pointer.handle(event, size)
+                handle_pointer_event(game.pointer, event, size)
                 result = game.handle_event(event, size)
                 if result == "back":
                     if embedded:

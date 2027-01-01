@@ -21,17 +21,21 @@ from charter_and_cinders.minigames.common import (
     WATER,
     WOOD,
     Button,
+    FrameClock,
     Pointer,
+    drain_browser_touches,
     draw_panel,
     draw_text,
     draw_title_card,
     draw_wrapped,
+    handle_pointer_event,
     is_portrait,
     metal_colour,
     open_window,
     play_named_sfx,
     prepare_pygame,
     stack_buttons,
+    ticks_ms,
     ui_scale,
 )
 
@@ -302,7 +306,7 @@ class ForgeGame:
         fire_x = rect.left + int(rect.width * 0.16)
         fire_y = rect.centery
         pygame.draw.rect(surface, (50, 40, 36), (fire_x - 36, fire_y - 10, 72, 50), border_radius=6)
-        glow = 10 + int(8 * (0.5 + 0.5 * math.sin(pygame.time.get_ticks() / 120.0)))
+        glow = 10 + int(8 * (0.5 + 0.5 * math.sin(ticks_ms() / 120.0)))
         pygame.draw.circle(surface, EMBER, (fire_x, fire_y + 8), glow)
         pygame.draw.circle(surface, AMBER, (fire_x, fire_y + 4), max(6, glow - 6))
         # Anvil.
@@ -398,12 +402,13 @@ async def run_forge(screen=None, embedded=False):
         prepare_pygame()
         screen = open_window()
     game = ForgeGame()
-    clock = pygame.time.Clock()
+    clock = FrameClock()
     running = True
     while running:
-        dt = clock.tick(60) / 1000.0
+        dt = clock.tick(60)
         size = screen.get_size()
         game.pointer.begin_frame()
+        drain_browser_touches(game.pointer, size)
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
@@ -412,7 +417,7 @@ async def run_forge(screen=None, embedded=False):
             elif event.type == pygame.VIDEORESIZE and own_window:
                 screen = pygame.display.set_mode(event.size, pygame.RESIZABLE)
             else:
-                game.pointer.handle(event, size)
+                handle_pointer_event(game.pointer, event, size)
                 result = game.handle_event(event, size)
                 if result == "back":
                     if embedded:

@@ -187,6 +187,19 @@ def test_pointer_press_is_consumed_once():
     pygame.quit()
 
 
+def test_minigames_do_not_import_numpy_or_tcod():
+    """The minigames must stay playable before the world tools have loaded."""
+    code = (
+        "import sys\n"
+        "import charter_and_cinders.minigames.launcher as launcher\n"
+        "assert 'numpy' not in sys.modules\n"
+        "assert 'tcod' not in sys.modules\n"
+        "assert launcher.GAMES\n"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
 def test_minigames_cli_help():
     result = subprocess.run(
         [sys.executable, os.path.join(HERE, "main.py"), "--help"],
