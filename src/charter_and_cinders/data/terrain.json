@@ -1,0 +1,197 @@
+{
+  "_comment": "Terrain types for Charter & Cinders. 'colour' is [red, green, blue] (0-255). 'symbol' is the character used in the text viewer. 'passable' is false for water and wastelands. 'movement_cost' is how many movement points it takes to enter the tile.",
+  "terrains": [
+    {
+      "id": "ocean",
+      "name": "Ocean/Sea",
+      "colour": [
+        32,
+        78,
+        140
+      ],
+      "symbol": "~",
+      "passable": false,
+      "movement_cost": 99
+    },
+    {
+      "id": "farmland",
+      "name": "Farmland",
+      "colour": [
+        214,
+        196,
+        92
+      ],
+      "symbol": "\"",
+      "passable": true,
+      "movement_cost": 1
+    },
+    {
+      "id": "grassland",
+      "name": "Grassland",
+      "colour": [
+        124,
+        179,
+        66
+      ],
+      "symbol": ".",
+      "passable": true,
+      "movement_cost": 1
+    },
+    {
+      "id": "savannah",
+      "name": "Savannah",
+      "colour": [
+        196,
+        184,
+        90
+      ],
+      "symbol": ",",
+      "passable": true,
+      "movement_cost": 1
+    },
+    {
+      "id": "steppe",
+      "name": "Steppe",
+      "colour": [
+        176,
+        166,
+        110
+      ],
+      "symbol": ";",
+      "passable": true,
+      "movement_cost": 1
+    },
+    {
+      "id": "desert",
+      "name": "Desert",
+      "colour": [
+        226,
+        196,
+        124
+      ],
+      "symbol": ":",
+      "passable": true,
+      "movement_cost": 2
+    },
+    {
+      "id": "coastal_desert",
+      "name": "Coastal Desert",
+      "colour": [
+        206,
+        176,
+        140
+      ],
+      "symbol": "'",
+      "passable": true,
+      "movement_cost": 2
+    },
+    {
+      "id": "woods",
+      "name": "Woods",
+      "colour": [
+        56,
+        122,
+        56
+      ],
+      "symbol": "T",
+      "passable": true,
+      "movement_cost": 2
+    },
+    {
+      "id": "taiga",
+      "name": "Taiga",
+      "colour": [
+        62,
+        102,
+        84
+      ],
+      "symbol": "t",
+      "passable": true,
+      "movement_cost": 2
+    },
+    {
+      "id": "polar",
+      "name": "Polar",
+      "colour": [
+        232,
+        240,
+        246
+      ],
+      "symbol": "*",
+      "passable": true,
+      "movement_cost": 3
+    },
+    {
+      "id": "hills",
+      "name": "Hills",
+      "colour": [
+        140,
+        134,
+        84
+      ],
+      "symbol": "n",
+      "passable": true,
+      "movement_cost": 2
+    },
+    {
+      "id": "mountains",
+      "name": "Mountains",
+      "colour": [
+        130,
+        120,
+        112
+      ],
+      "symbol": "^",
+      "passable": true,
+      "movement_cost": 3
+    },
+    {
+      "id": "mountainous_wasteland",
+      "name": "Mountainous Wasteland",
+      "colour": [
+        78,
+        72,
+        76
+      ],
+      "symbol": "A",
+      "passable": false,
+      "movement_cost": 99
+    },
+    {
+      "id": "sandy_wasteland",
+      "name": "Sandy Wasteland",
+      "colour": [
+        240,
+        150,
+        70
+      ],
+      "symbol": "%",
+      "passable": false,
+      "movement_cost": 99
+    },
+    {
+      "id": "deep_jungle",
+      "name": "Deep Jungle",
+      "colour": [
+        16,
+        74,
+        40
+      ],
+      "symbol": "&",
+      "passable": false,
+      "movement_cost": 99
+    },
+    {
+      "id": "lake",
+      "name": "Lake",
+      "colour": [
+        70,
+        140,
+        200
+      ],
+      "symbol": "~",
+      "passable": false,
+      "movement_cost": 99
+    }
+  ]
+}

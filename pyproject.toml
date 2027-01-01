@@ -8,7 +8,11 @@ version = "0.1.0"
 description = "A Python roguelike empire strategy game."
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "tcod==21.2.5",
+    "numpy==2.6.0",
+    "pillow==13.0.0",
+]
 
 [project.optional-dependencies]
 dev = [
@@ -22,6 +26,9 @@ charter-and-cinders = "charter_and_cinders.main:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+charter_and_cinders = ["data/*.json", "fonts/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
@@ -32,3 +39,6 @@ line-length = 88
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+# The imported game code uses long lines and zip() without strict=.
+# Leave those as written so this move does not restyle or change behaviour.
+ignore = ["E501", "B905"]
