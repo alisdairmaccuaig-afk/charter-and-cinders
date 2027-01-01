@@ -1,0 +1,128 @@
+name: Windows build
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the game and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[audio,minigames]"
+          pip install pyinstaller
+
+      - name: Build one-folder app
+        run: pyinstaller --noconfirm CharterAndCinders.spec
+
+      - name: Smoke-test the frozen exe
+        shell: pwsh
+        env:
+          SDL_VIDEODRIVER: dummy
+          SDL_RENDER_DRIVER: software
+          SDL_AUDIODRIVER: dummy
+        run: |
+          $ErrorActionPreference = "Stop"
+          $bundle = Join-Path $PWD "dist\CharterAndCinders"
+          $windowed = Join-Path $bundle "CharterAndCinders.exe"
+          $console = Join-Path $bundle "CharterAndCinders-console.exe"
+          if (-not (Test-Path $windowed)) { throw "CharterAndCinders.exe is missing" }
+          if (-not (Test-Path $console)) { throw "CharterAndCinders-console.exe is missing" }
+
+          $internal = Join-Path $bundle "_internal"
+          foreach ($needed in @(
+            "charter_and_cinders\data\terrain.json",
+            "charter_and_cinders\data\settlements.json",
+            "charter_and_cinders\fonts\DejaVuSansMono.ttf",
+            "assets\audio\title.ogg",
+            "assets\images\title.jpg"
+          )) {
+            $path = Join-Path $internal $needed
+            if (-not (Test-Path $path)) { throw "Frozen package data missing: $needed" }
+          }
+
+          $webLeak = Get-ChildItem -Path $bundle -Recurse -Directory -Filter "web" -ErrorAction SilentlyContinue
+          if ($webLeak) { throw "The web/ build folder was bundled into the desktop exe" }
+          if (Test-Path (Join-Path $internal "web")) { throw "The web/ build folder was bundled into the desktop exe" }
+
+          $dlls = Get-ChildItem -Path $bundle -Recurse -Include *.dll | Select-Object -ExpandProperty Name
+          if (-not ($dlls | Where-Object { $_ -match "SDL2" })) {
+            throw "SDL DLL was not bundled"
+          }
+
+          # Run away from the repository so the exe cannot lean on source files.
+          $smoke = Join-Path $env:RUNNER_TEMP "charter-smoke"
+          if (Test-Path $smoke) { Remove-Item -Recurse -Force $smoke }
+          New-Item -ItemType Directory -Path $smoke | Out-Null
+          Copy-Item -Recurse $bundle (Join-Path $smoke "CharterAndCinders")
+          $runDir = Join-Path $smoke "CharterAndCinders"
+          Push-Location $runDir
+          try {
+            & ".\CharterAndCinders-console.exe" --simulate 12 --seed 7
+            if ($LASTEXITCODE -ne 0) { throw "Console --simulate failed with exit code $LASTEXITCODE" }
+
+            & ".\CharterAndCinders-console.exe" --export --seed 7 --out smoke-output
+            if ($LASTEXITCODE -ne 0) { throw "Console --export failed with exit code $LASTEXITCODE" }
+            if (-not (Test-Path "smoke-output\world_7.png")) { throw "Export did not write world_7.png" }
+
+            $windowedProc = Start-Process -FilePath ".\CharterAndCinders.exe" -ArgumentList "--simulate","4","--seed","7" -Wait -PassThru -NoNewWindow
+            if ($windowedProc.ExitCode -ne 0) {
+              throw "Windowed --simulate failed with exit code $($windowedProc.ExitCode)"
+            }
+
+            $env:CHARTER_SMOKE_FRAMES = "1"
+            & ".\CharterAndCinders-console.exe" --minigames
+            if ($LASTEXITCODE -ne 0) { throw "Minigames smoke failed with exit code $LASTEXITCODE" }
+            Remove-Item Env:CHARTER_SMOKE_FRAMES
+          }
+          finally {
+            Pop-Location
+          }
+
+      - name: Zip the Windows folder
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $bundle = Join-Path $PWD "dist\CharterAndCinders"
+          $console = Join-Path $bundle "CharterAndCinders-console.exe"
+          if (Test-Path $console) { Remove-Item $console }
+          Copy-Item "packaging\windows-README.txt" (Join-Path $bundle "README.txt")
+          if (Test-Path "assets") {
+            Copy-Item -Recurse "assets" (Join-Path $bundle "assets")
+          }
+          if (Test-Path "CharterAndCinders-windows.zip") { Remove-Item "CharterAndCinders-windows.zip" }
+          Compress-Archive -Path $bundle -DestinationPath "CharterAndCinders-windows.zip"
+
+      - name: Upload Windows zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: CharterAndCinders-windows
+          path: CharterAndCinders-windows.zip
+          if-no-files-found: error
+
+      - name: Attach zip to the GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          gh release view $env:GITHUB_REF_NAME | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:GITHUB_REF_NAME --title $env:GITHUB_REF_NAME --generate-notes --verify-tag
+          }
+          gh release upload $env:GITHUB_REF_NAME CharterAndCinders-windows.zip --clobber
