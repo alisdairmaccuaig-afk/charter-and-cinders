@@ -1,0 +1,80 @@
+{
+  "_note": "Monthly population simulation tunables. Change these numbers to rebalance growth without editing code. Later steps can raise carrying capacity with roads, canals and land reclamation through each settlement's capacity_bonus.",
+  "food_per_person": 1.0,
+  "food_per_worker": {
+    "farming": 3.6,
+    "fisherman": 3.4,
+    "hunter": 2.8
+  },
+  "goods_per_worker": {
+    "miner": 1.1,
+    "mason": 0.7,
+    "lumberjack": 0.45,
+    "smithing": 0.35,
+    "craftsman": 0.25
+  },
+  "goods_food_value": 0.55,
+  "dwarf_goods_bonus": 1.35,
+  "home_terrain_bonus": 1.12,
+  "away_terrain_factor": 0.92,
+  "cold_adapted_bonus": 1.08,
+  "minimum_food_share": 0.42,
+  "max_monthly_growth": 0.00072,
+  "max_monthly_decline": 0.004,
+  "decline_from_shortage": 0.012,
+  "change_speed": 0.03,
+  "hungry_change_speed": 0.06,
+  "smallest_group": 1.0,
+  "capacity": {
+    "base": 900,
+    "farmland": 22000,
+    "grassland": 12000,
+    "savannah": 7000,
+    "steppe": 4500,
+    "woods": 6500,
+    "taiga": 3800,
+    "hills": 5200,
+    "mountains": 3600,
+    "polar": 2800,
+    "desert": 1800,
+    "coastal_desert": 2600,
+    "coast": 3500,
+    "river": 2800,
+    "lake": 1800,
+    "tribal_factor": 0.72
+  },
+  "trade": {
+    "river_range": 28,
+    "local_range": 12,
+    "river_efficiency": 0.92,
+    "local_efficiency": 0.7,
+    "keep_surplus": 0.08
+  },
+  "migration": {
+    "hunger_threshold": 0.94,
+    "max_share": 0.035,
+    "range": 22
+  },
+  "food_quality": {
+    "farm_base": 0.28,
+    "farm_farmland": 1.15,
+    "farm_grassland": 0.62,
+    "farm_savannah": 0.38,
+    "farm_harsh_polar": 0.45,
+    "farm_harsh_desert": 0.4,
+    "farm_harsh_mountains": 0.2,
+    "fish_base": 0.12,
+    "fish_coast": 0.58,
+    "fish_river": 0.36,
+    "fish_lake": 0.3,
+    "fish_polar_bonus": 0.16,
+    "hunt_base": 0.2,
+    "hunt_woods": 0.75,
+    "hunt_taiga": 0.8,
+    "hunt_polar": 0.7,
+    "hunt_open": 0.42,
+    "hunt_hills": 0.4,
+    "hunt_mountains": 0.28,
+    "hunt_coast": 0.22
+  }
+}
