@@ -73,3 +73,7 @@ Thumbs.db
 
 # Generated game output
 output-images/
+
+# PyInstaller leftovers besides build/ and dist/
+*.manifest
+

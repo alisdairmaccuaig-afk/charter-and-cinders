@@ -22,6 +22,19 @@ The current build covers step 1 (world map) and step 2 (settlements and populati
 
 Runtime libraries: `tcod` (the game window), `numpy` (fast map calculations) and `pillow` (saving PNG pictures and fitting the font). Optional sound uses `pygame-ce`. Development tools are `pytest` and `ruff`.
 
+## Windows download
+
+If you use Windows, you can play without installing Python.
+
+1. Open the [Releases](https://github.com/alisdairmaccuaig-afk/charter-and-cinders/releases) page.
+2. Download `CharterAndCinders-windows.zip`.
+3. Right-click the zip and choose **Extract All**. Pick any folder you like.
+4. Open the unzipped folder and double-click `CharterAndCinders.exe`.
+
+Windows may show a SmartScreen warning because the app is not signed. Click **More info**, then **Run anyway**.
+
+Keep the whole unzipped folder together. The `.exe` needs the other files beside it.
+
 ## Setup
 
 Create and activate a virtual environment:
@@ -173,6 +186,8 @@ The tier symbols and colours come from the Lead Artist and are stored in the pac
 ├── tests/                           # pytest checks for steps 1 and 2
 ├── docs/screenshots/                # Headless viewer pictures
 ├── pyproject.toml
+├── CharterAndCinders.spec           # PyInstaller recipe for the Windows folder build
+├── packaging/                       # Frozen-app runtime hook and zip README
 └── README.md
 ```
 
