@@ -1,49 +1,67 @@
 {
-  "_note": "Playable and non-playable races. 'terrain' gives how much a race likes living on each terrain (0 = never, 1 = loves it). 'weight' is how common the race is. Dragons are rare and are not part of normal settlement populations yet.",
+  "_note": "Playable and non-playable races. 'terrain' gives how much a race likes living on each terrain (0 = never, 1 = loves it). 'weight' is how common the race is. 'home_terrain' is where the race works the land without a penalty. 'cold_adapted' races cope well with taiga and polar land. Dragons are rare and are not part of normal settlement populations yet.",
   "races": [
     {
       "id": "human", "name": "Human", "weight": 5, "in_settlements": true,
       "subraces": ["Lowlander", "Highlander", "Coastborn"],
+      "home_terrain": ["farmland", "grassland", "savannah", "steppe", "woods", "coastal_desert"],
+      "cold_adapted": true,
       "terrain": {"farmland": 1.0, "grassland": 1.0, "savannah": 0.8, "steppe": 0.7, "woods": 0.7, "taiga": 0.5, "hills": 0.6, "coastal_desert": 0.5, "desert": 0.3, "mountains": 0.3, "polar": 0.2}
     },
     {
       "id": "elf", "name": "Elf", "weight": 2, "in_settlements": true,
       "subraces": ["Woodland Elf", "High Elf", "Moon Elf"],
+      "home_terrain": ["woods", "taiga", "grassland"],
+      "cold_adapted": true,
       "terrain": {"woods": 1.0, "taiga": 0.6, "grassland": 0.4, "farmland": 0.3, "hills": 0.3, "savannah": 0.2}
     },
     {
       "id": "dwarf", "name": "Dwarf", "weight": 2, "in_settlements": true,
       "subraces": ["Mountain Dwarf", "Hill Dwarf", "Deep Dwarf"],
+      "home_terrain": ["hills", "mountains", "taiga"],
+      "cold_adapted": true,
       "terrain": {"mountains": 1.0, "hills": 1.0, "taiga": 0.4, "steppe": 0.3, "grassland": 0.2, "woods": 0.2}
     },
     {
       "id": "halfling", "name": "Halfling", "weight": 2, "in_settlements": true,
       "subraces": ["Goatfeet", "Earthroots", "Riverbank Halfling"],
+      "home_terrain": ["farmland", "grassland", "hills"],
+      "cold_adapted": false,
       "terrain": {"farmland": 1.0, "grassland": 0.9, "hills": 0.5, "woods": 0.4, "savannah": 0.3}
     },
     {
       "id": "gnome", "name": "Gnome", "weight": 1.5, "in_settlements": true,
       "subraces": ["Rock Gnome", "Forest Gnome", "Tinker Gnome"],
+      "home_terrain": ["hills", "woods", "grassland", "farmland"],
+      "cold_adapted": false,
       "terrain": {"hills": 0.9, "woods": 0.8, "grassland": 0.5, "farmland": 0.5, "mountains": 0.4}
     },
     {
       "id": "kobold", "name": "Kobold", "weight": 1.5, "in_settlements": true,
       "subraces": ["Cave Kobold", "Burrow Kobold", "Scale Kobold"],
+      "home_terrain": ["hills", "mountains", "woods", "desert"],
+      "cold_adapted": false,
       "terrain": {"hills": 0.8, "mountains": 0.7, "woods": 0.5, "desert": 0.4, "steppe": 0.4, "savannah": 0.4, "taiga": 0.3}
     },
     {
       "id": "goblin", "name": "Goblin", "weight": 1.5, "in_settlements": true,
       "subraces": ["Cave Goblin", "Forest Goblin", "Marsh Goblin"],
+      "home_terrain": ["woods", "hills", "savannah", "steppe", "mountains"],
+      "cold_adapted": false,
       "terrain": {"woods": 0.7, "hills": 0.7, "savannah": 0.6, "steppe": 0.6, "mountains": 0.5, "desert": 0.4, "grassland": 0.4, "taiga": 0.4}
     },
     {
       "id": "orc", "name": "Orc", "weight": 1.5, "in_settlements": true,
       "subraces": ["Steppe Orc", "Mountain Orc", "Grey Orc"],
+      "home_terrain": ["steppe", "savannah", "hills", "mountains", "taiga"],
+      "cold_adapted": true,
       "terrain": {"steppe": 1.0, "savannah": 0.8, "hills": 0.6, "mountains": 0.6, "taiga": 0.5, "grassland": 0.4, "desert": 0.3}
     },
     {
       "id": "dragon", "name": "Dragon", "weight": 0.05, "in_settlements": false,
       "subraces": ["Mountain Dragon", "Desert Dragon", "Sea Dragon"],
+      "home_terrain": ["mountains", "hills", "desert", "polar"],
+      "cold_adapted": true,
       "terrain": {"mountains": 1.0, "hills": 0.5, "desert": 0.4, "polar": 0.3}
     }
   ],

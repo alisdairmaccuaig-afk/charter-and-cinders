@@ -25,6 +25,7 @@ FAITHS = RACE_DATA["faiths"]
 PROFESSIONS = load_json("professions.json")["professions"]
 PROFESSION_BY_ID = {p["id"]: p for p in PROFESSIONS}
 FOOD_PROFESSIONS = [p["id"] for p in PROFESSIONS if p["food"]]
+SIMULATION_DATA = load_json("simulation.json")
 
 SOCIAL_CLASSES = ["slave", "peasant", "burgher", "noble"]
 
@@ -159,10 +160,18 @@ def profession_demand(settlement):
             fit = sum(around.get(t, 0.0) for t in needs)
             # Fishing depends on water being present, not on how much land there is.
             if p["id"] == "fisherman":
-                fit = 0.3 * fit
+                fit = 0.75 * fit
             weight = 0.05 + fit
         else:
             weight = 0.3
+        # Cold and coastal places lean on hunting and fishing, not farming.
+        polar = around.get("polar", 0.0)
+        if p["id"] == "hunter":
+            weight += 0.8 * polar + 0.25 * around.get("coast", 0.0)
+        if p["id"] == "fisherman" and (around.get("coast") or around.get("river") or around.get("lake")):
+            weight += 0.35 + 0.4 * polar
+        if p["id"] == "farming":
+            weight *= 1.0 - 0.55 * min(1.0, polar + 0.5 * around.get("desert", 0.0))
         if p.get("building") in settlement.buildings:
             weight *= 1.5
         if p["food"]:
@@ -228,6 +237,7 @@ def populate_settlements(world, settlements, rng):
                 health=float(rng.uniform(65, 80)),
             ))
         s.groups = merge_groups(groups)
+        ensure_food_workers(s)
 
 
 def _class_for(rng, profession, class_shares, kind):
@@ -243,6 +253,57 @@ def _class_for(rng, profession, class_shares, kind):
     shares["burgher"] *= 0.5
     shares["noble"] *= 0.3
     return _pick(rng, shares)
+
+
+def best_food_profession(settlement):
+    """The food job that suits this settlement's land best."""
+    around = settlement.surroundings
+    polar = around.get("polar", 0.0)
+    water = around.get("coast", 0.0) or around.get("river", 0.0) or around.get("lake", 0.0)
+    farmland = around.get("farmland", 0.0) + around.get("grassland", 0.0)
+    if polar >= 0.25:
+        return "fisherman" if water else "hunter"
+    if water and farmland < 0.35:
+        return "fisherman"
+    if farmland >= 0.3:
+        return "farming"
+    return "hunter"
+
+
+def ensure_food_workers(settlement):
+    """Make sure a settlement starts with enough farmers, fishers or hunters.
+
+    Groups are filled at random, so a small hamlet can otherwise begin with
+    nobody growing or catching food.
+    """
+    population = settlement.population
+    if population <= 0:
+        return
+    minimum = SIMULATION_DATA["minimum_food_share"] * population
+    food = sum(g.size for g in settlement.groups if g.profession in FOOD_PROFESSIONS)
+    shortage = minimum - food
+    if shortage <= 0:
+        return
+
+    target = best_food_profession(settlement)
+    movers = []
+    # Convert the largest non-food groups first, so the change is deterministic.
+    for g in sorted(settlement.groups, key=lambda group: -group.size):
+        if shortage <= 0 or g.profession in FOOD_PROFESSIONS:
+            continue
+        take = min(g.size, shortage)
+        if take < 1:
+            continue
+        g.size -= take
+        shortage -= take
+        movers.append(PopGroup(
+            race=g.race, subrace=g.subrace, profession=target,
+            social_class=g.social_class, size=take, wealth=g.wealth,
+            happiness=g.happiness, faith=g.faith, health=g.health,
+        ))
+    settlement.groups = merge_groups(
+        [g for g in settlement.groups if g.size >= 1.0] + movers
+    )
 
 
 def merge_groups(groups):

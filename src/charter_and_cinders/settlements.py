@@ -78,6 +78,11 @@ class Settlement:
     groups: list = field(default_factory=list)   # PopGroup objects (see population.py)
     food_produced: float = 0.0
     food_eaten: float = 0.0
+    food_imported: float = 0.0
+    food_exported: float = 0.0
+    goods_produced: float = 0.0
+    carrying_capacity: float = 0.0
+    capacity_bonus: float = 0.0  # later raised by roads, canals and land reclamation
     surroundings: dict = field(default_factory=dict)  # nearby terrain, as fractions
 
     @property
@@ -86,8 +91,11 @@ class Settlement:
 
     @property
     def food_balance(self):
-        """Food produced minus food eaten last month (positive = surplus)."""
-        return self.food_produced - self.food_eaten
+        """Food available minus food eaten last month (positive = surplus).
+
+        Includes food bought with goods and food traded with neighbours.
+        """
+        return (self.food_produced + self.food_imported - self.food_exported) - self.food_eaten
 
     @property
     def happiness(self):
