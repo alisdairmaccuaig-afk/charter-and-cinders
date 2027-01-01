@@ -51,6 +51,9 @@ RIVER = (90, 170, 255)
 SELECT = (255, 80, 70)
 
 FONT_PATH = Path(__file__).resolve().parent / "fonts" / "DejaVuSansMono.ttf"
+_FONT_CACHE = {}
+_GLYPH_CACHE = {}
+_BADGE_CACHE = {}
 
 WORLD_ZOOM_MIN = 1.0
 WORLD_ZOOM_MAX = 28.0
@@ -61,9 +64,46 @@ REGION_ZOOM_MAX = 24.0
 def _font(size):
     """Load the bundled font, or pygame's default if the file is missing."""
     size = max(12, int(size))
+    cached = _FONT_CACHE.get(size)
+    if cached is not None:
+        return cached
     if FONT_PATH.is_file():
-        return pygame.font.Font(str(FONT_PATH), size)
-    return pygame.font.Font(None, size)
+        font = pygame.font.Font(str(FONT_PATH), size)
+    else:
+        font = pygame.font.Font(None, size)
+    _FONT_CACHE[size] = font
+    return font
+
+
+def _badge_sprite(tier, radius):
+    """Pre-draw one settlement badge so a moving map only blits it."""
+    key = (tier["id"], int(radius))
+    cached = _BADGE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    radius = int(radius)
+    size = radius * 2 + 8
+    sprite = pygame.Surface((size, size), pygame.SRCALPHA)
+    centre = size // 2
+    background = tuple(tier.get("background", (30, 25, 20)))
+    colour = tuple(tier["colour"])
+    pygame.draw.circle(sprite, (12, 10, 8), (centre, centre), radius + 3)
+    pygame.draw.circle(sprite, background, (centre, centre), radius)
+    pygame.draw.circle(sprite, colour, (centre, centre), radius, 3)
+    glyph = _glyph(tier["symbol"], colour, max(14, radius))
+    sprite.blit(glyph, glyph.get_rect(center=(centre, centre)))
+    _BADGE_CACHE[key] = sprite
+    return sprite
+
+
+def _glyph(symbol, colour, size):
+    """Return a cached badge letter. Rendering text every frame is expensive."""
+    key = (symbol, tuple(colour), int(size))
+    cached = _GLYPH_CACHE.get(key)
+    if cached is None:
+        cached = _font(size).render(symbol, True, colour)
+        _GLYPH_CACHE[key] = cached
+    return cached
 
 
 def _terrain_surface(terrain, river):
@@ -167,6 +207,15 @@ class WebGame:
         self.scaled_key = None
         self.scaled_surface = None
         self.badge_offsets = {}
+        self.badge_cache_key = None
+        self.badge_cache = None
+        self.view_surface = None
+        self.panel_surface = None
+        self.panel_key = None
+        self.bar_surface = None
+        self.bar_key = None
+        self.frame_key = None
+        self.dirty = True
 
     # -- setup --------------------------------------------------------------
 
@@ -300,6 +349,17 @@ class WebGame:
         self.region = None
         self.selected = None
         self.badge_offsets = {}
+        self.badge_cache_key = None
+        self.badge_cache = None
+        self.view_surface = None
+        self.panel_surface = None
+        self.panel_key = None
+        self.bar_surface = None
+        self.bar_key = None
+        self.frame_key = None
+        self.dirty = True
+        _GLYPH_CACHE.clear()
+        _BADGE_CACHE.clear()
 
     async def _load_world_tools(self):
         """Import numpy and the simulation only when a world is about to be built."""
@@ -502,6 +562,19 @@ class WebGame:
 
     # -- drawing ------------------------------------------------------------
 
+    def _frame_key(self):
+        """Values that change the picture. A matching key skips the redraw."""
+        muted = bool(self.audio and self.audio.muted)
+        selected = None if self.selected is None else self.selected.id
+        date = None if self.sim is None else self.sim.date_text
+        size = None if self.screen is None else self.screen.get_size()
+        return (
+            self.phase, self.loading_text, self.zoom, round(self.tile_size, 3),
+            int(self.cam_x), int(self.cam_y), self.tile_x, self.tile_y,
+            selected, self.message, self.panel_scroll, muted, date, size,
+            self.confirm_new_world,
+        )
+
     def draw(self):
         if self.phase == "title":
             self._draw_title()
@@ -573,7 +646,9 @@ class WebGame:
 
     def _draw_map(self):
         mx, my, mw, mh = self.layout["map"]
-        view = pygame.Surface((mw, mh))
+        if self.view_surface is None or self.view_surface.get_size() != (mw, mh):
+            self.view_surface = pygame.Surface((mw, mh))
+        view = self.view_surface
         view.fill((12, 28, 48))
         source = self.region_surface if self.zoom == "region" else self.world_surface
         if source is not None:
@@ -582,13 +657,18 @@ class WebGame:
             pixel_h = max(1, int(map_h * self.tile_size))
             cache_key = (self.zoom, pixel_w, pixel_h, id(source))
             if self.scaled_key != cache_key or self.scaled_surface is None:
-                self.scaled_surface = pygame.transform.scale(source, (pixel_w, pixel_h))
+                # Cache the scaled map for this zoom. Later frames only blit the visible part.
+                scaled = pygame.transform.scale(source, (pixel_w, pixel_h))
+                self.scaled_surface = scaled.convert()
                 self.scaled_key = cache_key
-            view.blit(self.scaled_surface, (-int(self.cam_x), -int(self.cam_y)))
-            self._draw_settlements(view)
-            self._draw_selection(view)
-            self.screen.blit(view, (mx, my))
-            return
+            visible = pygame.Rect(int(self.cam_x), int(self.cam_y), mw, mh)
+            visible = visible.clip(self.scaled_surface.get_rect())
+            if visible.width > 0 and visible.height > 0:
+                view.blit(
+                    self.scaled_surface,
+                    (visible.x - int(self.cam_x), visible.y - int(self.cam_y)),
+                    visible,
+                )
         self._draw_settlements(view)
         self._draw_selection(view)
         self.screen.blit(view, (mx, my))
@@ -600,6 +680,22 @@ class WebGame:
 
     def _badge_centres(self):
         """Screen centres for visible settlements, nudged apart when badges overlap."""
+        key = (
+            self.zoom,
+            round(self.tile_size, 2),
+            id(self.sim),
+            id(self.region),
+        )
+        if self.badge_cache_key == key and self.badge_cache is not None:
+            centres, radius = self.badge_cache
+            shifted = [
+                [settlement, cx - self.cam_x, cy - self.cam_y]
+                for settlement, cx, cy in centres
+            ]
+            self.badge_offsets = {
+                item[0].id: (item[1], item[2]) for item in shifted
+            }
+            return shifted, radius
         positions = self._settlement_positions()
         radius = settlement_badge_radius(self.tile_size, self.touch_px)
         centres = []
@@ -607,7 +703,8 @@ class WebGame:
             tile = positions.get(settlement.id)
             if tile is None:
                 continue
-            cx, cy = tile_centre(tile[0], tile[1], self.cam_x, self.cam_y, self.tile_size)
+            # Store badge centres in map pixels. Camera movement only shifts them.
+            cx, cy = tile_centre(tile[0], tile[1], 0, 0, self.tile_size)
             centres.append([settlement, cx, cy])
         # Push overlapping badges apart so each centre stays easy to tap.
         min_gap = radius * 2 + 2
@@ -627,26 +724,25 @@ class WebGame:
                     centres[i][2] -= uy * push
                     centres[j][1] += ux * push
                     centres[j][2] += uy * push
+        self.badge_cache_key = key
+        self.badge_cache = (centres, radius)
+        shifted = [
+            [settlement, cx - self.cam_x, cy - self.cam_y]
+            for settlement, cx, cy in centres
+        ]
         self.badge_offsets = {
-            item[0].id: (item[1], item[2]) for item in centres
+            item[0].id: (item[1], item[2]) for item in shifted
         }
-        return centres, radius
+        return shifted, radius
 
     def _draw_settlements(self, view):
         centres, radius = self._badge_centres()
-        font = _font(max(14, int(radius)))
         vw, vh = view.get_size()
         for settlement, cx, cy in centres:
             if cx < -radius or cy < -radius or cx > vw + radius or cy > vh + radius:
                 continue
-            tier = TIER_BY_ID[settlement.tier]
-            background = tuple(tier.get("background", (30, 25, 20)))
-            # A dark plate and a light rim make the badge read as a button.
-            pygame.draw.circle(view, (12, 10, 8), (int(cx), int(cy)), int(radius) + 3)
-            pygame.draw.circle(view, background, (int(cx), int(cy)), int(radius))
-            pygame.draw.circle(view, tuple(tier["colour"]), (int(cx), int(cy)), int(radius), 3)
-            glyph = font.render(tier["symbol"], True, tuple(tier["colour"]))
-            view.blit(glyph, glyph.get_rect(center=(int(cx), int(cy))))
+            sprite = _badge_sprite(TIER_BY_ID[settlement.tier], radius)
+            view.blit(sprite, sprite.get_rect(center=(int(cx), int(cy))))
 
     def _draw_selection(self, view):
         cx, cy = tile_centre(self.tile_x, self.tile_y, self.cam_x, self.cam_y, self.tile_size)
@@ -657,48 +753,61 @@ class WebGame:
 
     def _draw_panel(self):
         px, py, pw, ph = self.layout["panel"]
-        pygame.draw.rect(self.screen, PANEL, (px, py, pw, ph))
-        font = _font(max(14, min(18, int(ph / 16))))
-        lines = panel_lines(
-            self.sim, self.zoom, self.tile_x, self.tile_y, self.region, self.selected
+        key = (
+            pw, ph, self.zoom, self.tile_x, self.tile_y, self.panel_scroll,
+            self.message, None if self.selected is None else self.selected.id,
+            None if self.sim is None else self.sim.date_text,
+            None if self.sim is None else int(self.sim.months_passed),
         )
-        if self.message:
-            lines.append(self.message)
-        lines = [line for line in lines if line]
-        line_h = font.get_height() + 1
-        room = max(1, (ph - 12) // line_h)
-        max_scroll = max(0, len(lines) - room)
-        self.panel_scroll = int(clamp(self.panel_scroll, 0, max_scroll))
-        visible = lines[self.panel_scroll:self.panel_scroll + room]
-        # Keep every line inside the panel so it cannot run under the buttons.
-        clip = self.screen.get_clip()
-        self.screen.set_clip(pygame.Rect(px, py, pw, ph))
-        y = py + 6
-        for line in visible:
-            colour = GOLD if line in ("Charter & Cinders", "Top groups:") else PARCHMENT
-            text = font.render(line[: max(8, pw // 9)], True, colour)
-            self.screen.blit(text, (px + 10, y))
-            y += line_h
-        if max_scroll:
-            hint = _font(12).render("Drag to scroll", True, GOLD)
-            self.screen.blit(hint, (px + 10, py + ph - 16))
-        self.screen.set_clip(clip)
+        if self.panel_key != key or self.panel_surface is None:
+            panel = pygame.Surface((pw, ph))
+            panel.fill(PANEL)
+            font = _font(max(14, min(18, int(ph / 16))))
+            lines = panel_lines(
+                self.sim, self.zoom, self.tile_x, self.tile_y, self.region, self.selected
+            )
+            if self.message:
+                lines.append(self.message)
+            lines = [line for line in lines if line]
+            line_h = font.get_height() + 1
+            room = max(1, (ph - 12) // line_h)
+            max_scroll = max(0, len(lines) - room)
+            self.panel_scroll = int(clamp(self.panel_scroll, 0, max_scroll))
+            visible = lines[self.panel_scroll:self.panel_scroll + room]
+            y = 6
+            for line in visible:
+                colour = GOLD if line in ("Charter & Cinders", "Top groups:") else PARCHMENT
+                text = font.render(line[: max(8, pw // 9)], True, colour)
+                panel.blit(text, (10, y))
+                y += line_h
+            if max_scroll:
+                hint = _font(12).render("Drag to scroll", True, GOLD)
+                panel.blit(hint, (10, ph - 16))
+            self.panel_surface = panel
+            self.panel_key = key
+        self.screen.blit(self.panel_surface, (px, py))
 
     def _draw_bar(self):
         bx, by, bw, bh = self.layout["bar"]
-        pygame.draw.rect(self.screen, (22, 18, 16), (bx, by, bw, bh))
-        font = _font(max(14, int(self.touch_px * 0.32)))
-        for button in self.buttons:
-            x, y, w, h = button["rect"]
-            pygame.draw.rect(self.screen, BUTTON, (x, y, w, h), border_radius=8)
-            pygame.draw.rect(self.screen, BUTTON_EDGE, (x, y, w, h), 2, border_radius=8)
-            label = font.render(button["label"], True, PARCHMENT)
-            # Shrink the label if the button is narrow, but keep the tap area large.
-            if label.get_width() > w - 8:
-                label = _font(max(12, int(self.touch_px * 0.24))).render(
-                    button["label"], True, PARCHMENT
-                )
-            self.screen.blit(label, label.get_rect(center=(x + w // 2, y + h // 2)))
+        key = (bw, bh, self.zoom, tuple(button["label"] for button in self.buttons), round(self.touch_px, 1))
+        if self.bar_key != key or self.bar_surface is None:
+            bar = pygame.Surface((bw, bh))
+            bar.fill((22, 18, 16))
+            font = _font(max(14, int(self.touch_px * 0.32)))
+            for button in self.buttons:
+                x, y, w, h = button["rect"]
+                pygame.draw.rect(bar, BUTTON, (x - bx, y - by, w, h), border_radius=8)
+                pygame.draw.rect(bar, BUTTON_EDGE, (x - bx, y - by, w, h), 2, border_radius=8)
+                label = font.render(button["label"], True, PARCHMENT)
+                # Shrink the label if the button is narrow, but keep the tap area large.
+                if label.get_width() > w - 8:
+                    label = _font(max(12, int(self.touch_px * 0.24))).render(
+                        button["label"], True, PARCHMENT
+                    )
+                bar.blit(label, label.get_rect(center=(x - bx + w // 2, y - by + h // 2)))
+            self.bar_surface = bar
+            self.bar_key = key
+        self.screen.blit(self.bar_surface, (bx, by))
 
     def _draw_mute(self):
         x, y, w, h = self.layout["mute"]
@@ -913,6 +1022,7 @@ class WebGame:
         self.open_window()
         running = True
         while running:
+          try:
             await self._drain_browser_touches()
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
@@ -966,7 +1076,26 @@ class WebGame:
                 if self.phase == "play":
                     self._centre_on_tile(self.tile_x, self.tile_y)
 
-            self.draw()
+            # Redraw only when the picture would change. Cached map, badges,
+            # panel and buttons make a changed frame cheap enough for 60 fps.
+            frame_key = self._frame_key()
+            if frame_key != self.frame_key:
+                started = asyncio.get_event_loop().time()
+                self.draw()
+                if sys.platform == "emscripten":
+                    try:
+                        import platform
+                        platform.window.ccDrawMs = (asyncio.get_event_loop().time() - started) * 1000
+                    except Exception:
+                        pass
+                self.frame_key = frame_key
+                if sys.platform == "emscripten":
+                    try:
+                        import platform
+                        platform.window.ccDraws = int(getattr(platform.window, "ccDraws", 0) or 0) + 1
+                    except Exception:
+                        pass
+            # pygbag clears the canvas unless the frame is presented again.
             pygame.display.flip()
             if sys.platform == "emscripten":
                 try:
@@ -975,7 +1104,11 @@ class WebGame:
                 except Exception:
                     pass
             # pygbag's pygame has no pygame.time module, so pace the loop here.
-            await asyncio.sleep(1 / 30)
+            # sleep(0) yields to the browser and can reach 60 fps.
+            await asyncio.sleep(0)
+          except Exception as exc:
+            print("frame:", exc)
+            await asyncio.sleep(0)
 
         pygame.quit()
 
@@ -992,34 +1125,32 @@ class WebGame:
             print("title music:", exc)
 
     async def _fetch_title_theme(self):
-        """Download the theme from beside the page, not from the pygbag bundle."""
+        """Wait for the page to download the theme. Do not await fetch() here."""
         try:
+            import platform
             from pathlib import Path
-            response = await self._browser_fetch("title.ogg")
-            if not response:
+            platform.window.ccStartThemeFetch()
+            deadline = asyncio.get_event_loop().time() + 15
+            while asyncio.get_event_loop().time() < deadline:
+                state = str(platform.window.ccThemeState)
+                if state == "ready":
+                    break
+                if state == "missing":
+                    return
+                await asyncio.sleep(0)
+            else:
                 return
+            raw = platform.window.ccThemeBytes
+            data = bytes(bytearray(raw))
             folder = Path("/tmp/charter-audio")
             folder.mkdir(parents=True, exist_ok=True)
             target = folder / "title.ogg"
-            target.write_bytes(response)
+            target.write_bytes(data)
             self.audio.path = target
             from charter_and_cinders import audio
             audio.add_audio_dir(folder)
         except Exception as exc:
             print("title theme fetch:", exc)
-
-    async def _browser_fetch(self, path):
-        import platform
-        response = platform.window.fetch(path)
-        # pygbag fetch returns a promise-like object.
-        if hasattr(response, "__await__"):
-            response = await response
-        if not response.ok:
-            return None
-        buffer = response.arrayBuffer()
-        if hasattr(buffer, "__await__"):
-            buffer = await buffer
-        return bytes(bytearray(buffer))
 
 
 async def run_web(seed=42, extra_roots=None):

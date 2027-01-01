@@ -127,4 +127,20 @@
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("sw.js").catch(function () {});
   }
+
+  // Fetch the theme in the page. Awaiting fetch() from Python breaks pygbag's loop.
+  window.ccThemeState = "idle";
+  window.ccStartThemeFetch = function () {
+    if (window.ccThemeState !== "idle") return;
+    window.ccThemeState = "loading";
+    fetch("title.ogg").then(function (response) {
+      if (!response.ok) throw new Error("missing theme");
+      return response.arrayBuffer();
+    }).then(function (buffer) {
+      window.ccThemeBytes = new Uint8Array(buffer);
+      window.ccThemeState = "ready";
+    }).catch(function () {
+      window.ccThemeState = "missing";
+    });
+  };
 })();
