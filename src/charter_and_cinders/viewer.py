@@ -1,54 +1,108 @@
 """Interactive map viewer for Charter & Cinders, using tcod.
 
 Zoom levels:
-  World  - the whole world map (400 x 250 tiles)
+  World  - the whole world map, fitted into the viewport
   Region - one 100 x 100 region
   Local  - placeholder for the 1 x 1 roguelike view (later step)
 
-Controls:
-  Arrow keys or W A S D   move the cursor
-  Shift + arrow keys      move the cursor quickly (10 tiles)
-  Enter or Z              zoom in
-  Esc or X                zoom out (Esc on the world view quits)
-  T                       advance one month
-  Shift + T               advance 12 months (one year)
-  R                       generate a new world with a random seed
-  Q                       quit
+The window is a 96 x 54 grid of 20 x 20 pixel cells (1920 x 1080).
+It scales to the display and never draws outside that grid.
 """
 
 import os
+import time
 from importlib.resources import files
 
 import numpy as np
 import tcod
 import tcod.event
 
-from charter_and_cinders.population import PROFESSION_BY_ID, RACE_BY_ID, make_character
 from charter_and_cinders.region import (
     generate_local,
     generate_region,
     region_of_world_tile,
     region_tile_info,
 )
-from charter_and_cinders.settlements import TIER_BY_ID, settlement_at
+from charter_and_cinders.settlement_ui import (
+    HOVER_DELAY_MS,
+    LABEL_BG,
+    MAP_HEIGHT,
+    MAP_LEFT,
+    MAP_TOP,
+    MAP_WIDTH,
+    SELECTED_BG,
+    WINDOW_COLUMNS,
+    WINDOW_ROWS,
+    WORLD_VIEW_HEIGHT,
+    WORLD_VIEW_WIDTH,
+    clamp_page,
+    draw_compact_legend,
+    draw_confirm,
+    draw_footer,
+    draw_frame_chrome,
+    draw_full_legend,
+    draw_help,
+    draw_message_log,
+    draw_side_panel,
+    draw_status_bar,
+    draw_tooltip,
+    group_key,
+    next_overlay,
+    next_sort,
+    overlay_label,
+    overlay_label_colour,
+    page_for_index,
+    region_settlements,
+    restore_group_index,
+    settlement_by_id,
+    settlement_region_pos,
+    sort_groups,
+    tooltip_lines,
+)
+from charter_and_cinders.settlements import TIER_BY_ID, TIER_IDS, settlement_at
 from charter_and_cinders.simulation import Simulation
 from charter_and_cinders.world import TERRAIN_TYPES
 
-PANEL_WIDTH = 34
-
-# The window is measured in square cells. 12 x 12 pixel cells keep the text
-# readable, and 106 x 66 cells make a window of 1272 x 792 pixels, which fits
-# easily on a 1920 x 1080 screen.
-TILE_SIZE = 12
-WINDOW_COLUMNS = 106
-WINDOW_ROWS = 66
+# Square 20 x 20 cells keep the text readable at 1080p.
+TILE_SIZE = 20
 FAST_STEP = 10
+LOG_LIMIT = 80
 
 FONT_PATH = str(files("charter_and_cinders").joinpath("fonts", "DejaVuSansMono.ttf"))
 RIVER_COLOUR = (90, 170, 255)
-TERRAIN_COLOURS = np.array([t["colour"] for t in TERRAIN_TYPES], dtype=np.uint8)
-TERRAIN_SYMBOLS = np.array([ord(t["symbol"]) for t in TERRAIN_TYPES], dtype=np.int32)
 CURSOR_COLOUR = (255, 60, 60)
+
+# Darker ground and lighter glyphs, so the map is easier to read.
+_TERRAIN_RGB = np.array([t["colour"] for t in TERRAIN_TYPES], dtype=np.uint8)
+TERRAIN_BACKGROUNDS = (_TERRAIN_RGB.astype(np.uint16) * 42 // 100).astype(np.uint8)
+TERRAIN_FOREGROUNDS = np.clip(_TERRAIN_RGB.astype(np.uint16) * 55 // 100 + 110, 0, 255).astype(np.uint8)
+TERRAIN_SYMBOLS = np.array([ord(t["symbol"]) for t in TERRAIN_TYPES], dtype=np.int32)
+
+# Higher number wins when several settlements share one world-view cell.
+TIER_RANK = {tier_id: i for i, tier_id in enumerate(TIER_IDS)}
+
+
+def world_block_edges(world_size, cells):
+    """Start and end tile of each aggregated world-view cell."""
+    edges = [i * world_size // cells for i in range(cells + 1)]
+    return edges
+
+
+def world_cell_of_tile(tile, world_size, cells):
+    """Which aggregated cell contains this world tile."""
+    tile = int(np.clip(tile, 0, world_size - 1))
+    edges = world_block_edges(world_size, cells)
+    for cell in range(cells):
+        if edges[cell] <= tile < edges[cell + 1]:
+            return cell
+    return cells - 1
+
+
+def world_tile_of_cell(cell, world_size, cells):
+    """A representative world tile near the middle of an aggregated cell."""
+    edges = world_block_edges(world_size, cells)
+    start, end = edges[cell], edges[cell + 1]
+    return (start + max(start, end - 1)) // 2
 
 
 class Viewer:
@@ -57,13 +111,60 @@ class Viewer:
         self.world = self.sim.world
         self.zoom = "world"
         self.message = ""
+        self.log = []
         # Cursor positions on each level.
         self.wx, self.wy = self.world.width // 2, self.world.height // 2
         self.region = None
         self.rx, self.ry = 50, 50
         self.local_info = None
+        self.cam_x = 0
+        self.cam_y = 0
+
+        # Settlement UI state.
+        self.selected_settlement_id = None
+        self.panel_tab = "tile"
+        self.panel_focus = "map"
+        self.group_sort = "size"
+        self.group_index = 0
+        self.group_page = 0
+        self.show_labels = True
+        self.overlay = "terrain"
+        self.show_full_legend = False
+        self.show_help = False
+        self.confirm = None  # "quit" or "new_world"
+        self.label_hits = []
+        self.last_input = "keyboard"
+        self.mouse_map = None  # (screen x, screen y) on the map, or None
+        self.hover_id = None
+        self.hover_started = 0.0
+        self.tooltip_id = None
+        self.tooltip_pointer = (MAP_LEFT, MAP_TOP)
+        self._world_cache = None
+        self.add_log(f"{self.sim.date_text}: World created, seed {self.world.seed}.")
 
     # -- helpers ------------------------------------------------------------
+
+    def add_log(self, text, warning=False):
+        if warning and not str(text).startswith("!"):
+            text = "! " + str(text)
+        self.log.append(str(text))
+        self.log = self.log[-LOG_LIMIT:]
+        self.message = str(text)
+
+    def selected_settlement(self):
+        return settlement_by_id(self.sim.settlements, self.selected_settlement_id)
+
+    def visible_groups(self, settlement):
+        return sort_groups(settlement.groups, self.group_sort)
+
+    def current_tile_info(self):
+        if self.zoom == "world":
+            return self.world.tile_info(self.wx, self.wy)
+        if self.zoom == "region" and self.region is not None:
+            return region_tile_info(self.world, self.region, self.rx, self.ry)
+        if self.local_info is not None:
+            return self.local_info
+        return {"x": 0, "y": 0, "terrain": "Unknown", "passable": False, "movement_cost": 99}
 
     def new_world(self, seed):
         self.sim = Simulation(seed)
@@ -72,125 +173,481 @@ class Viewer:
         self.region = None
         self.wx = int(np.clip(self.wx, 0, self.world.width - 1))
         self.wy = int(np.clip(self.wy, 0, self.world.height - 1))
-        self.message = f"New world, seed {seed}"
+        self.selected_settlement_id = None
+        self.panel_tab = "tile"
+        self.group_index = 0
+        self.group_page = 0
+        self._world_cache = None
+        self._hide_tooltip()
+        self.log = []
+        self.add_log(f"{self.sim.date_text}: World created, seed {seed}.")
 
     def zoom_in(self):
         if self.zoom == "world":
-            region_x, region_y = region_of_world_tile(self.wx, self.wy)
-            self.region = generate_region(self.world, region_x, region_y)
-            # Put the cursor on the part of the region that matches the world tile.
-            self.rx = (self.wx % 10) * 10 + 5
-            self.ry = (self.wy % 10) * 10 + 5
-            self.zoom = "region"
-            self.message = f"Region ({region_x}, {region_y})"
+            self._enter_region_from_world()
         elif self.zoom == "region":
             self.local_info = generate_local(self.world, self.region, self.rx, self.ry)
             self.zoom = "local"
-            self.message = "Local view is a placeholder for now"
+            self.add_log("Local view is a placeholder for now")
 
     def zoom_out(self):
         if self.zoom == "local":
             self.zoom = "region"
-            self.message = ""
             return True
         if self.zoom == "region":
-            # Move the world cursor to the world tile under the region cursor.
             self.wx = self.region.region_x * 10 + self.rx // 10
             self.wy = self.region.region_y * 10 + self.ry // 10
             self.zoom = "world"
-            self.message = ""
+            self.panel_tab = "tile" if self.selected_settlement() is None else self.panel_tab
             return True
-        return False  # already on the world view: Esc quits
+        return False
+
+    def set_zoom(self, level):
+        """Jump straight to local, region or world, keeping the same place."""
+        if level == self.zoom:
+            return
+        if level == "world":
+            while self.zoom != "world":
+                self.zoom_out()
+            return
+        if level == "region":
+            if self.zoom == "world":
+                self._enter_region_from_world()
+            elif self.zoom == "local":
+                self.zoom = "region"
+            return
+        if level == "local":
+            if self.zoom == "world":
+                self._enter_region_from_world()
+            if self.zoom == "region":
+                self.zoom_in()
+
+    def _enter_region_from_world(self):
+        region_x, region_y = region_of_world_tile(self.wx, self.wy)
+        previous = None if self.region is None else (self.region.region_x, self.region.region_y)
+        self.region = generate_region(self.world, region_x, region_y)
+        self.rx = (self.wx % 10) * 10 + 5
+        self.ry = (self.wy % 10) * 10 + 5
+        self.zoom = "region"
+        here = settlement_at(self.sim.settlements, self.wx, self.wy)
+        if here is not None:
+            self.select_settlement(here)
+        elif previous != (region_x, region_y):
+            # A different region starts with no pin, unless this tile has one.
+            self.selected_settlement_id = None
+            self.panel_tab = "tile"
+        self.add_log(f"Region ({region_x}, {region_y})")
 
     def move(self, dx, dy):
+        self.last_input = "keyboard"
+        self.mouse_map = None
         if self.zoom == "world":
-            self.wx = int(np.clip(self.wx + dx, 0, self.world.width - 1))
-            self.wy = int(np.clip(self.wy + dy, 0, self.world.height - 1))
+            self._move_world_cell(dx, dy)
         elif self.zoom == "region":
             h, w = self.region.terrain.shape
             self.rx = int(np.clip(self.rx + dx, 0, w - 1))
             self.ry = int(np.clip(self.ry + dy, 0, h - 1))
+        self._refresh_keyboard_tooltip()
+
+    def _move_world_cell(self, dx, dy):
+        """On the world view, each step moves one aggregated cell."""
+        cx = world_cell_of_tile(self.wx, self.world.width, WORLD_VIEW_WIDTH)
+        cy = world_cell_of_tile(self.wy, self.world.height, WORLD_VIEW_HEIGHT)
+        # Shift-move still jumps several cells.
+        step_x = 1 if abs(dx) <= 1 else max(1, abs(dx) // 10)
+        step_y = 1 if abs(dy) <= 1 else max(1, abs(dy) // 10)
+        cx = int(np.clip(cx + (step_x if dx > 0 else -step_x if dx < 0 else 0), 0, WORLD_VIEW_WIDTH - 1))
+        cy = int(np.clip(cy + (step_y if dy > 0 else -step_y if dy < 0 else 0), 0, WORLD_VIEW_HEIGHT - 1))
+        self.wx = world_tile_of_cell(cx, self.world.width, WORLD_VIEW_WIDTH)
+        self.wy = world_tile_of_cell(cy, self.world.height, WORLD_VIEW_HEIGHT)
+        # If this cell holds a settlement, stand on that settlement's tile.
+        cell_settlement = self._settlement_in_world_cell(cx, cy)
+        if cell_settlement is not None:
+            self.wx, self.wy = cell_settlement.x, cell_settlement.y
 
     def advance(self, months):
+        previous_key = None
+        previous_index = self.group_index
+        settlement = self.selected_settlement()
+        if settlement is not None:
+            groups = self.visible_groups(settlement)
+            if groups:
+                previous_key = group_key(groups[min(self.group_index, len(groups) - 1)])
+        before_changes = len(self.sim.tier_changes)
         self.sim.run(months)
         word = "month" if months == 1 else "months"
-        self.message = f"{months} {word} passed: {self.sim.date_text}"
+        self.add_log(f"{months} {word} passed: {self.sim.date_text}")
+        for _month, name, old, new in self.sim.tier_changes[before_changes:]:
+            self.add_log(f"{name} changed from {old} to {new}.")
+        settlement = self.selected_settlement()
+        if settlement is not None:
+            groups = self.visible_groups(settlement)
+            self.group_index = restore_group_index(groups, previous_key, previous_index)
+            self.group_page = page_for_index(self.group_index)
+            if settlement.food_balance < 0:
+                self.add_log(f"{settlement.name} has a food shortage.", warning=True)
+        self._world_cache = None
 
     def settlement_under_cursor(self):
         """The settlement on the world tile under the cursor, or None."""
         if self.zoom == "world":
-            return settlement_at(self.sim.settlements, self.wx, self.wy)
+            found = settlement_at(self.sim.settlements, self.wx, self.wy)
+            if found is not None:
+                return found
+            cx = world_cell_of_tile(self.wx, self.world.width, WORLD_VIEW_WIDTH)
+            cy = world_cell_of_tile(self.wy, self.world.height, WORLD_VIEW_HEIGHT)
+            return self._settlement_in_world_cell(cx, cy)
         if self.region is not None:
             wx = self.region.region_x * 10 + self.rx // 10
             wy = self.region.region_y * 10 + self.ry // 10
             return settlement_at(self.sim.settlements, wx, wy)
         return None
 
+    def select_settlement(self, settlement):
+        """Pin a settlement in the side panel."""
+        if settlement is None:
+            return
+        changed = settlement.id != self.selected_settlement_id
+        self.selected_settlement_id = settlement.id
+        self.panel_tab = "settlement"
+        if changed:
+            self.group_index = 0
+            self.group_page = 0
+            if settlement.food_balance < 0:
+                self.add_log(f"{settlement.name} has a food shortage.", warning=True)
+
+    def cycle_settlement(self, step):
+        if self.zoom == "region" and self.region is not None:
+            choices = region_settlements(self.sim.settlements, self.region.region_x, self.region.region_y)
+        else:
+            choices = sorted(self.sim.settlements, key=lambda s: (s.name, s.id))
+        if not choices:
+            self.add_log("There are no settlements here.")
+            return
+        current = self.selected_settlement()
+        index = 0
+        if current is not None:
+            ids = [s.id for s in choices]
+            if current.id in ids:
+                index = ids.index(current.id)
+            index = (index + step) % len(choices)
+        elif step < 0:
+            index = len(choices) - 1
+        chosen = choices[index]
+        self.select_settlement(chosen)
+        self._focus_settlement(chosen)
+
+    def _focus_settlement(self, settlement):
+        if self.zoom == "world":
+            self.wx, self.wy = settlement.x, settlement.y
+            return
+        region_x, region_y = region_of_world_tile(settlement.x, settlement.y)
+        if self.region is None or (self.region.region_x, self.region.region_y) != (region_x, region_y):
+            self.wx, self.wy = settlement.x, settlement.y
+            self._enter_region_from_world()
+        self.rx, self.ry = settlement_region_pos(settlement)
+
+    def toggle_panel_tab(self):
+        self.panel_tab = "tile" if self.panel_tab == "settlement" else "settlement"
+
+    def toggle_focus(self):
+        self.panel_focus = "panel" if self.panel_focus == "map" else "map"
+
+    def move_group(self, delta):
+        settlement = self.selected_settlement()
+        if settlement is None:
+            return
+        groups = self.visible_groups(settlement)
+        if not groups:
+            return
+        self.group_index = int(np.clip(self.group_index + delta, 0, len(groups) - 1))
+        self.group_page = page_for_index(self.group_index)
+
+    def change_group_page(self, delta):
+        settlement = self.selected_settlement()
+        if settlement is None:
+            return
+        groups = self.visible_groups(settlement)
+        self.group_page = clamp_page(self.group_page + delta, len(groups))
+        self.group_index = min(self.group_page * 6, max(0, len(groups) - 1))
+
+    def cycle_sort(self):
+        settlement = self.selected_settlement()
+        previous_key = None
+        if settlement is not None:
+            groups = self.visible_groups(settlement)
+            if groups:
+                previous_key = group_key(groups[min(self.group_index, len(groups) - 1)])
+        self.group_sort = next_sort(self.group_sort)
+        if settlement is not None:
+            groups = self.visible_groups(settlement)
+            self.group_index = restore_group_index(groups, previous_key, 0)
+            self.group_page = page_for_index(self.group_index)
+
+    def cycle_overlay(self):
+        self.overlay = next_overlay(self.overlay)
+        self._hide_tooltip()
+        self.add_log(f"Overlay: {self.overlay}")
+
+    def tooltip_text(self):
+        """The tooltip lines currently shown, or an empty list."""
+        settlement = settlement_by_id(self.sim.settlements, self.tooltip_id)
+        if settlement is None:
+            return []
+        return tooltip_lines(settlement)
+
+    def update_hover(self, now=None):
+        """Show a mouse tooltip after the pointer has rested on a settlement."""
+        if now is None:
+            now = time.monotonic()
+        if self.last_input != "mouse" or self.mouse_map is None:
+            return
+        if self._modal_open():
+            self._hide_tooltip()
+            return
+        hit = self.settlement_at_screen(*self.mouse_map)
+        if hit is None:
+            self.hover_id = None
+            self.tooltip_id = None
+            return
+        if hit.id != self.hover_id:
+            self.hover_id = hit.id
+            self.hover_started = now
+            self.tooltip_id = None
+            return
+        if (now - self.hover_started) * 1000 >= HOVER_DELAY_MS:
+            self.tooltip_id = hit.id
+            self.tooltip_pointer = self.mouse_map
+
+    def handle_map_click(self, screen_x, screen_y):
+        """Left-click on the map: pin a settlement, or inspect the tile."""
+        if not self._on_map(screen_x, screen_y):
+            return
+        self.last_input = "mouse"
+        hit = self.settlement_at_screen(screen_x, screen_y, labels_first=True)
+        mx, my = self._screen_to_map(screen_x, screen_y)
+        if self.zoom == "region":
+            self.rx, self.ry = mx, my
+        elif self.zoom == "world":
+            self.wx, self.wy = mx, my
+        if hit is not None:
+            self.select_settlement(hit)
+            return
+        # Empty ground keeps the pinned settlement and opens the Tile tab.
+        under = self.settlement_under_cursor()
+        if under is not None:
+            self.select_settlement(under)
+        else:
+            self.panel_tab = "tile"
+
+    def settlement_at_screen(self, screen_x, screen_y, labels_first=True):
+        """Settlement under a map cell, preferring labels when asked."""
+        if not self._on_map(screen_x, screen_y):
+            return None
+        if labels_first:
+            for settlement_id, x0, x1, y in self.label_hits:
+                if y == screen_y and x0 <= screen_x <= x1:
+                    return settlement_by_id(self.sim.settlements, settlement_id)
+        mx, my = self._screen_to_map(screen_x, screen_y)
+        if self.zoom == "region" and self.region is not None:
+            for settlement in region_settlements(
+                self.sim.settlements, self.region.region_x, self.region.region_y
+            ):
+                gx, gy = settlement_region_pos(settlement)
+                if gx == mx and gy == my:
+                    return settlement
+            wx = self.region.region_x * 10 + mx // 10
+            wy = self.region.region_y * 10 + my // 10
+            return settlement_at(self.sim.settlements, wx, wy)
+        if self.zoom == "world":
+            cx, cy = screen_x - MAP_LEFT, screen_y - MAP_TOP
+            if 0 <= cx < WORLD_VIEW_WIDTH and 0 <= cy < WORLD_VIEW_HEIGHT:
+                return self._settlement_in_world_cell(cx, cy)
+        return None
+
+    def _on_map(self, screen_x, screen_y):
+        return (MAP_LEFT <= screen_x < MAP_LEFT + MAP_WIDTH
+                and MAP_TOP <= screen_y < MAP_TOP + MAP_HEIGHT)
+
+    def _screen_to_map(self, screen_x, screen_y):
+        if self.zoom == "world":
+            cx = int(np.clip(screen_x - MAP_LEFT, 0, WORLD_VIEW_WIDTH - 1))
+            cy = int(np.clip(screen_y - MAP_TOP, 0, WORLD_VIEW_HEIGHT - 1))
+            return (
+                world_tile_of_cell(cx, self.world.width, WORLD_VIEW_WIDTH),
+                world_tile_of_cell(cy, self.world.height, WORLD_VIEW_HEIGHT),
+            )
+        return self.cam_x + (screen_x - MAP_LEFT), self.cam_y + (screen_y - MAP_TOP)
+
+    def _modal_open(self):
+        return self.show_full_legend or self.show_help or self.confirm is not None
+
+    def _hide_tooltip(self):
+        self.tooltip_id = None
+        self.hover_id = None
+
+    def _refresh_keyboard_tooltip(self):
+        if self.last_input != "keyboard" or self._modal_open():
+            return
+        settlement = self._keyboard_tooltip_settlement()
+        if settlement is None:
+            self.tooltip_id = None
+            return
+        self.tooltip_id = settlement.id
+        if self.zoom == "region":
+            gx, gy = settlement_region_pos(settlement)
+            self.tooltip_pointer = (MAP_LEFT + gx - self.cam_x, MAP_TOP + gy - self.cam_y)
+        else:
+            cx = world_cell_of_tile(self.wx, self.world.width, WORLD_VIEW_WIDTH)
+            cy = world_cell_of_tile(self.wy, self.world.height, WORLD_VIEW_HEIGHT)
+            self.tooltip_pointer = (MAP_LEFT + cx, MAP_TOP + cy)
+
+    def _keyboard_tooltip_settlement(self):
+        if self.zoom == "region" and self.region is not None:
+            # Prefer the glyph or its label, then the 10 x 10 block.
+            screen_x = MAP_LEFT + self.rx - self.cam_x
+            screen_y = MAP_TOP + self.ry - self.cam_y
+            hit = self.settlement_at_screen(screen_x, screen_y, labels_first=True)
+            if hit is not None:
+                return hit
+        return self.settlement_under_cursor()
+
+    def _settlement_in_world_cell(self, cx, cy):
+        best = None
+        best_rank = -1
+        for settlement in self.sim.settlements:
+            sx = world_cell_of_tile(settlement.x, self.world.width, WORLD_VIEW_WIDTH)
+            sy = world_cell_of_tile(settlement.y, self.world.height, WORLD_VIEW_HEIGHT)
+            if sx == cx and sy == cy:
+                rank = TIER_RANK.get(settlement.tier, 0)
+                if rank > best_rank:
+                    best = settlement
+                    best_rank = rank
+        return best
+
     # -- drawing ------------------------------------------------------------
 
     def draw(self, console):
         console.clear()
+        draw_frame_chrome(console)
         if self.zoom == "world":
             self._draw_world(console)
         elif self.zoom == "region":
             self._draw_region(console)
         else:
             self._draw_local(console)
-        self._draw_panel(console)
+        draw_status_bar(console, self)
+        draw_side_panel(console, self)
+        draw_message_log(console, self)
+        draw_compact_legend(console, self)
+        draw_footer(console, self)
+        if self.tooltip_id is not None and not self._modal_open():
+            settlement = settlement_by_id(self.sim.settlements, self.tooltip_id)
+            if settlement is not None:
+                draw_tooltip(console, settlement, *self.tooltip_pointer)
+        if self.show_full_legend:
+            draw_full_legend(console, self)
+        if self.show_help:
+            draw_help(console)
+        if self.confirm == "quit":
+            draw_confirm(console, "Quit Charter & Cinders?", "Unsaved progress will be lost.")
+        elif self.confirm == "new_world":
+            draw_confirm(console, "Make a new world?", "The current world will be replaced.")
 
-    def _view_size(self, console):
-        """Size of the map area (everything left of the side panel)."""
-        return console.width - PANEL_WIDTH, console.height
-
-    def _camera(self, console, cursor_x, cursor_y, map_w, map_h):
+    def _camera(self, cursor_x, cursor_y, map_w, map_h):
         """Top-left corner of the visible part of the map, keeping the cursor in view."""
-        view_w, view_h = self._view_size(console)
-        cam_x = cursor_x - view_w // 2
-        cam_y = cursor_y - view_h // 2
-        cam_x = max(0, min(cam_x, map_w - view_w))
-        cam_y = max(0, min(cam_y, map_h - view_h))
+        cam_x = cursor_x - MAP_WIDTH // 2
+        cam_y = cursor_y - MAP_HEIGHT // 2
+        cam_x = max(0, min(cam_x, max(0, map_w - MAP_WIDTH)))
+        cam_y = max(0, min(cam_y, max(0, map_h - MAP_HEIGHT)))
         return cam_x, cam_y
 
-    def _paint(self, console, terrain, river, cam_x, cam_y):
-        """Draw the visible part of a terrain grid (numpy makes this quick)."""
-        view_w, view_h = self._view_size(console)
+    def _paint(self, console, terrain, river, cam_x, cam_y, view_w=MAP_WIDTH, view_h=MAP_HEIGHT):
+        """Draw terrain into the map rectangle (rows 1-46, columns 0-57)."""
         map_h, map_w = terrain.shape
-        # Only the part of the view that is actually on the map.
         cols = min(view_w, map_w - cam_x)
         rows = min(view_h, map_h - cam_y)
         terrain = terrain[cam_y:cam_y + rows, cam_x:cam_x + cols]
         river = river[cam_y:cam_y + rows, cam_x:cam_x + cols]
-        bg = TERRAIN_COLOURS[terrain]
-        fg = TERRAIN_COLOURS[terrain] // 2
+        bg = TERRAIN_BACKGROUNDS[terrain]
+        fg = TERRAIN_FOREGROUNDS[terrain]
         chars = TERRAIN_SYMBOLS[terrain].copy()
-        bg[river] = RIVER_COLOUR
-        fg[river] = (20, 60, 110)
+        bg[river] = (28, 70, 130)
+        fg[river] = (170, 220, 255)
         chars[river] = ord("~")
-        console.rgb["bg"][:rows, :cols] = bg
-        console.rgb["fg"][:rows, :cols] = fg
-        console.ch[:rows, :cols] = chars
+        top = MAP_TOP
+        left = MAP_LEFT
+        console.rgb["bg"][top:top + rows, left:left + cols] = bg
+        console.rgb["fg"][top:top + rows, left:left + cols] = fg
+        console.ch[top:top + rows, left:left + cols] = chars
 
     def _draw_world(self, console):
-        h, w = self.world.terrain.shape
-        cam_x, cam_y = self._camera(console, self.wx, self.wy, w, h)
-        self._paint(console, self.world.terrain, self.world.river, cam_x, cam_y)
-        self._draw_settlements(console, cam_x, cam_y, region=False)
-        self._draw_cursor(console, self.wx - cam_x, self.wy - cam_y)
+        terrain, river, glyphs = self._aggregated_world()
+        self.cam_x = 0
+        self.cam_y = 0
+        self._paint(console, terrain, river, 0, 0, WORLD_VIEW_WIDTH, WORLD_VIEW_HEIGHT)
+        self.label_hits = []
+        for settlement, cx, cy in glyphs:
+            x = MAP_LEFT + cx
+            y = MAP_TOP + cy
+            self._draw_tier_glyph(console, x, y, settlement)
+        # Caption under the fitted world.
+        caption = "Whole world: 400 x 250 tiles, combined for display."
+        console.print(MAP_LEFT + 1, MAP_TOP + WORLD_VIEW_HEIGHT + 1, caption, fg=(180, 180, 190))
+        cx = world_cell_of_tile(self.wx, self.world.width, WORLD_VIEW_WIDTH)
+        cy = world_cell_of_tile(self.wy, self.world.height, WORLD_VIEW_HEIGHT)
+        self._draw_cursor(console, MAP_LEFT + cx, MAP_TOP + cy)
+        self._refresh_keyboard_tooltip()
+
+    def _aggregated_world(self):
+        """Most common terrain in each block, plus rivers and settlements."""
+        cache_key = (self.world.seed, id(self.world), len(self.sim.settlements), self.sim.months_passed)
+        if self._world_cache is not None and self._world_cache[0] == cache_key:
+            return self._world_cache[1:]
+        world = self.world
+        terrain = np.zeros((WORLD_VIEW_HEIGHT, WORLD_VIEW_WIDTH), dtype=world.terrain.dtype)
+        river = np.zeros((WORLD_VIEW_HEIGHT, WORLD_VIEW_WIDTH), dtype=bool)
+        x_edges = world_block_edges(world.width, WORLD_VIEW_WIDTH)
+        y_edges = world_block_edges(world.height, WORLD_VIEW_HEIGHT)
+        for cy in range(WORLD_VIEW_HEIGHT):
+            y0, y1 = y_edges[cy], y_edges[cy + 1]
+            for cx in range(WORLD_VIEW_WIDTH):
+                x0, x1 = x_edges[cx], x_edges[cx + 1]
+                block = world.terrain[y0:y1, x0:x1]
+                if block.size == 0:
+                    continue
+                counts = np.bincount(block.ravel(), minlength=len(TERRAIN_TYPES))
+                terrain[cy, cx] = int(np.argmax(counts))
+                river_share = float(world.river[y0:y1, x0:x1].mean()) if block.size else 0.0
+                river[cy, cx] = river_share >= 0.25
+        glyphs = []
+        seen = {}
+        for settlement in self.sim.settlements:
+            cx = world_cell_of_tile(settlement.x, world.width, WORLD_VIEW_WIDTH)
+            cy = world_cell_of_tile(settlement.y, world.height, WORLD_VIEW_HEIGHT)
+            key = (cx, cy)
+            current = seen.get(key)
+            if current is None or TIER_RANK[settlement.tier] > TIER_RANK[current.tier]:
+                seen[key] = settlement
+        for (cx, cy), settlement in seen.items():
+            glyphs.append((settlement, cx, cy))
+        self._world_cache = (cache_key, terrain, river, glyphs)
+        return terrain, river, glyphs
 
     def _draw_region(self, console):
         h, w = self.region.terrain.shape
-        cam_x, cam_y = self._camera(console, self.rx, self.ry, w, h)
-        self._paint(console, self.region.terrain, self.region.river, cam_x, cam_y)
-        self._draw_settlements(console, cam_x, cam_y, region=True)
-        self._draw_cursor(console, self.rx - cam_x, self.ry - cam_y)
-        return cam_x, cam_y
+        self.cam_x, self.cam_y = self._camera(self.rx, self.ry, w, h)
+        self._paint(console, self.region.terrain, self.region.river, self.cam_x, self.cam_y)
+        self._draw_region_settlements(console)
+        self._draw_cursor(console, MAP_LEFT + self.rx - self.cam_x, MAP_TOP + self.ry - self.cam_y)
+        self._refresh_keyboard_tooltip()
+        return self.cam_x, self.cam_y
 
     def _draw_local(self, console):
         """Placeholder screen for the local (1 x 1) zoom level."""
-        # Show the region dimmed behind a message box.
-        self._draw_region(console)
-        view_w, view_h = self._view_size(console)
-        console.rgb["bg"][:view_h, :view_w] //= 3
+        if self.region is not None:
+            self._draw_region(console)
+        console.rgb["bg"][MAP_TOP:MAP_TOP + MAP_HEIGHT, MAP_LEFT:MAP_LEFT + MAP_WIDTH] //= 3
         lines = [
             "LOCAL VIEW (1 x 1)",
             "",
@@ -198,198 +655,119 @@ class Viewer:
             "a roguelike map with",
             "characters and combat.",
             "",
-            "Terrain: " + str(self.local_info['terrain']),
+            "Terrain: " + str(self.local_info["terrain"] if self.local_info else ""),
             "",
-            "Esc or X: back to region",
+            "X: back to region",
         ]
-        left, top = view_w // 2 - 20, view_h // 2 - 6
+        left, top = MAP_LEFT + 9, MAP_TOP + 14
         console.draw_frame(left, top, 40, len(lines) + 2, fg=(255, 255, 255), bg=(20, 20, 30))
         for i, line in enumerate(lines):
             console.print(left + 2, top + 1 + i, line, fg=(255, 255, 255), bg=(20, 20, 30))
 
-    def _draw_settlements(self, console, cam_x, cam_y, region):
-        """Draw each visible settlement with its tier's symbol and colour."""
-        view_w, view_h = self._view_size(console)
-        for s in self.sim.settlements:
-            if region:
-                # A settlement sits in the middle of its 10 x 10 block of region tiles.
-                if not (self.region.region_x * 10 <= s.x < self.region.region_x * 10 + 10
-                        and self.region.region_y * 10 <= s.y < self.region.region_y * 10 + 10):
-                    continue
-                mx = (s.x % 10) * 10 + 5
-                my = (s.y % 10) * 10 + 5
-            else:
-                mx, my = s.x, s.y
-            x, y = mx - cam_x, my - cam_y
-            if 0 <= x < view_w and 0 <= y < view_h:
-                tier = TIER_BY_ID[s.tier]
-                console.ch[y, x] = ord(tier["symbol"])
-                console.rgb["fg"][y, x] = tuple(tier["colour"])
-                if "background" in tier:
-                    console.rgb["bg"][y, x] = tuple(tier["background"])
-                else:
-                    # Darken the ground so the symbol stands out.
-                    console.rgb["bg"][y, x] = console.rgb["bg"][y, x] // 2
+    def _draw_region_settlements(self, console):
+        """Glyphs, name labels and the selection marker, clipped to the map."""
+        self.label_hits = []
+        settlements = region_settlements(
+            self.sim.settlements, self.region.region_x, self.region.region_y
+        )
+        # Draw order: glyphs first, then labels, then the selection marker.
+        for settlement in settlements:
+            mx, my = settlement_region_pos(settlement)
+            x = MAP_LEFT + mx - self.cam_x
+            y = MAP_TOP + my - self.cam_y
+            if self._on_map(x, y):
+                self._draw_tier_glyph(console, x, y, settlement)
+        for settlement in settlements:
+            self._draw_settlement_label(console, settlement)
+        selected = self.selected_settlement()
+        if selected is not None:
+            self._draw_selection_marker(console, selected)
+
+    def _draw_tier_glyph(self, console, x, y, settlement):
+        if not self._on_map(x, y):
+            return
+        tier = TIER_BY_ID[settlement.tier]
+        console.ch[y, x] = ord(tier["symbol"])
+        console.rgb["fg"][y, x] = tuple(tier["colour"])
+        if "background" in tier:
+            console.rgb["bg"][y, x] = tuple(tier["background"])
+        else:
+            console.rgb["bg"][y, x] = console.rgb["bg"][y, x] // 2
+
+    def _draw_settlement_label(self, console, settlement):
+        mx, my = settlement_region_pos(settlement)
+        gx = MAP_LEFT + mx - self.cam_x
+        gy = MAP_TOP + my - self.cam_y
+        text = overlay_label(settlement, self.overlay, show_name=self.show_labels)
+        selected = settlement.id == self.selected_settlement_id
+        bg = SELECTED_BG if selected else LABEL_BG
+        fg = overlay_label_colour(settlement, self.overlay)
+        # Food overlay always shows the mark, even when names are hidden.
+        if not text:
+            if self._on_map(gx, gy):
+                self.label_hits.append((settlement.id, gx, gx, gy))
+            return
+        label = text
+        # Prefer the right of the glyph. If that runs off the map, use the left.
+        right_start = gx + 1
+        fits_right = right_start + len(label) <= MAP_LEFT + MAP_WIDTH
+        if fits_right:
+            start = right_start
+        else:
+            start = gx - len(label)
+        x0 = start
+        x1 = start + len(label) - 1
+        if self._on_map(gx, gy):
+            self.label_hits.append((settlement.id, min(gx, x0), max(gx, x1), gy))
+        for i, char in enumerate(label):
+            x = start + i
+            if self._on_map(x, gy):
+                console.ch[gy, x] = ord(char)
+                console.rgb["fg"][gy, x] = fg
+                console.rgb["bg"][gy, x] = bg
+        if selected and self._on_map(gx, gy):
+            console.rgb["bg"][gy, gx] = SELECTED_BG
+
+    def _draw_selection_marker(self, console, settlement):
+        if self.zoom != "region" or self.region is None:
+            return
+        mx, my = settlement_region_pos(settlement)
+        gx = MAP_LEFT + mx - self.cam_x
+        gy = MAP_TOP + my - self.cam_y
+        text = overlay_label(settlement, self.overlay, show_name=self.show_labels)
+        fits_right = (gx + 1) + len(text) <= MAP_LEFT + MAP_WIDTH
+        if fits_right:
+            marker_x = gx - 1
+        else:
+            marker_x = gx - len(text) - 1
+        if self._on_map(marker_x, gy):
+            console.ch[gy, marker_x] = ord(">")
+            console.rgb["fg"][gy, marker_x] = (255, 230, 140)
+            console.rgb["bg"][gy, marker_x] = SELECTED_BG
+            self.label_hits.append((settlement.id, marker_x, marker_x, gy))
 
     def _draw_cursor(self, console, x, y):
-        view_w, view_h = self._view_size(console)
-        if 0 <= x < view_w and 0 <= y < view_h:
-            console.rgb["bg"][y, x] = CURSOR_COLOUR
-            console.rgb["fg"][y, x] = (255, 255, 255)
-            # On a settlement, keep its symbol so you can see what it is.
-            if self.settlement_under_cursor() is None:
-                console.ch[y, x] = ord("X")
-
-    def _draw_panel(self, console):
-        left = console.width - PANEL_WIDTH + 1
-        console.draw_rect(console.width - PANEL_WIDTH, 0, PANEL_WIDTH, console.height, ord(" "), bg=(15, 15, 22))
-
-        if self.zoom == "world":
-            info = self.world.tile_info(self.wx, self.wy)
-            title = "WORLD VIEW"
-        elif self.zoom == "region":
-            info = region_tile_info(self.world, self.region, self.rx, self.ry)
-            title = f"REGION ({self.region.region_x}, {self.region.region_y})"
+        if not self._on_map(x, y):
+            return
+        console.rgb["bg"][y, x] = CURSOR_COLOUR
+        console.rgb["fg"][y, x] = (255, 255, 255)
+        # Keep a settlement glyph visible under the cursor.
+        under = None
+        if self.zoom == "region":
+            mx, my = self._screen_to_map(x, y)
+            for settlement in region_settlements(
+                self.sim.settlements, self.region.region_x, self.region.region_y
+            ):
+                gx, gy = settlement_region_pos(settlement)
+                if gx == mx and gy == my:
+                    under = settlement
+                    break
+        elif self.zoom == "world":
+            under = self._settlement_in_world_cell(x - MAP_LEFT, y - MAP_TOP)
+        if under is None:
+            console.ch[y, x] = ord("X")
         else:
-            info = self.local_info
-            title = "LOCAL VIEW"
-
-        y = 1
-        console.print(left, y, "CHARTER & CINDERS", fg=(255, 214, 120))
-        y += 1
-        console.print(left, y, title, fg=(200, 200, 255))
-        y += 1
-        console.print(left, y, f"Seed: {self.world.seed}", fg=(180, 180, 180))
-        y += 1
-        console.print(left, y, f"Date: {self.sim.date_text}", fg=(255, 226, 140))
-        y += 2
-
-        console.print(left, y, f"Tile: {info['x']}, {info['y']}", fg=(220, 220, 220))
-        y += 1
-        console.print(left, y, f"Terrain: {info['terrain']}", fg=(255, 255, 255))
-        y += 1
-        if info.get("river"):
-            console.print(left, y, "River runs through here", fg=RIVER_COLOUR)
-        y += 1
-        if info.get("continent"):
-            console.print(left, y, f"Continent: {info['continent']}", fg=(255, 255, 255))
-            y += 1
-            if info.get("kind"):
-                kind = "Developed" if info["kind"] == "developed" else "Tribal"
-                console.print(left, y, f"Type: {kind}", fg=(255, 226, 140) if kind == "Developed" else (200, 225, 255))
-            y += 1
-        else:
-            console.print(left, y, "Continent: none (open sea)", fg=(160, 180, 220))
-            y += 2
-        passable = "yes" if info["passable"] else "no"
-        console.print(left, y, f"Passable: {passable}", fg=(200, 200, 200))
-        y += 1
-        if info["passable"]:
-            console.print(left, y, f"Move cost: {info['movement_cost']}", fg=(200, 200, 200))
-        y += 2
-
-        if self.zoom == "world":
-            region_x, region_y = region_of_world_tile(self.wx, self.wy)
-            console.print(left, y, f"Region here: ({region_x}, {region_y})", fg=(180, 180, 180))
-            y += 2
-
-        settlement = self.settlement_under_cursor()
-        if settlement is not None:
-            y = self._draw_settlement_info(console, left, y, settlement)
-        else:
-            console.print(left, y, "CONTINENTS", fg=(255, 214, 120))
-            y += 1
-            for c in self.world.continents:
-                kind = "developed" if c["kind"] == "developed" else "tribal"
-                colour = (255, 226, 140) if kind == "developed" else (200, 225, 255)
-                console.print(left, y, f"{c['name'][:16]:<16} {kind}", fg=colour)
-                y += 1
-            y += 1
-            y = self._draw_tier_key(console, left, y)
-
-        console.print(left, y, "CONTROLS", fg=(255, 214, 120))
-        y += 1
-        for line in ["Arrows/WASD  move", "Shift+arrows fast", "Enter/Z      zoom in", "Esc/X        zoom out",
-                     "T            +1 month", "Shift+T      +1 year",
-                     "R            new seed", "Q            quit"]:
-            console.print(left, y, line, fg=(190, 190, 190))
-            y += 1
-        if self.message:
-            # Wrap the message so none of it is cut off.
-            width = PANEL_WIDTH - 2
-            lines = [self.message[i:i + width] for i in range(0, len(self.message), width)]
-            shown = lines[-3:]
-            for i, line in enumerate(shown):
-                console.print(left, console.height - len(shown) + i, line, fg=(255, 180, 120))
-
-
-    def _draw_tier_key(self, console, left, y):
-        console.print(left, y, "SETTLEMENTS", fg=(255, 214, 120))
-        y += 1
-        for tier in TIER_BY_ID.values():
-            console.print(left, y, tier["symbol"], fg=tuple(tier["colour"]),
-                          bg=tuple(tier.get("background", (15, 15, 22))))
-            console.print(left + 2, y, tier["name"], fg=(200, 200, 200))
-            y += 1
-        return y + 1
-
-    def _draw_settlement_info(self, console, left, y, s):
-        """Show the settlement under the cursor in the side panel."""
-        width = PANEL_WIDTH - 2
-        tier = TIER_BY_ID[s.tier]
-        console.print(left, y, tier["symbol"], fg=tuple(tier["colour"]),
-                      bg=tuple(tier.get("background", (15, 15, 22))))
-        console.print(left + 2, y, s.name[:width - 2], fg=(255, 255, 255))
-        y += 1
-        continent = self.world.continents[s.continent]
-        console.print(left, y, f"{s.tier_name} in {continent['name']}"[:width], fg=(255, 226, 140))
-        y += 1
-        console.print(left, y, f"Population: {int(round(s.population)):,}", fg=(220, 220, 220))
-        y += 1
-        buildings = ", ".join(b.capitalize() for b in s.buildings) or "none"
-        console.print(left, y, f"Buildings: {buildings}"[:width], fg=(200, 200, 200))
-        y += 1
-        balance = s.food_balance
-        word = "surplus" if balance >= 0 else "shortage"
-        colour = (150, 230, 150) if balance >= 0 else (255, 140, 120)
-        console.print(left, y, f"Food: {balance:+,.0f} ({word})", fg=colour)
-        y += 1
-        console.print(left, y, f"Happiness: {s.happiness:.0f}/100", fg=(220, 220, 220))
-        y += 2
-
-        def top(label, key, count=3):
-            nonlocal y
-            totals = {}
-            for g in s.groups:
-                totals[key(g)] = totals.get(key(g), 0) + g.size
-            console.print(left, y, label, fg=(255, 214, 120))
-            y += 1
-            for name, size in sorted(totals.items(), key=lambda kv: -kv[1])[:count]:
-                console.print(left, y, f" {name[:width - 9]:<{width - 9}} {int(round(size)):>6,}", fg=(210, 210, 210))
-                y += 1
-
-        top("Top races", lambda g: RACE_BY_ID[g.race]["name"])
-        top("Top jobs", lambda g: PROFESSION_BY_ID[g.profession]["name"])
-        top("Classes", lambda g: g.social_class.capitalize(), 4)
-        y += 1
-
-        # One example person from the largest group.
-        if s.groups:
-            biggest = max(s.groups, key=lambda g: g.size)
-            person = make_character(biggest, self.world.seed, s.id, s.name)
-            console.print(left, y, "SOMEONE WHO LIVES HERE", fg=(255, 214, 120))
-            y += 1
-            console.print(left, y, f"{person.name}, {person.age}, {person.subrace}"[:width], fg=(210, 210, 210))
-            y += 1
-            console.print(left, y, f"{person.profession}, {person.social_class}"[:width], fg=(210, 210, 210))
-            y += 1
-            console.print(left, y, ", ".join(person.traits)[:width], fg=(180, 180, 180))
-            y += 2
-        return y
-
-
-def _shade(colour, factor):
-    return tuple(int(c * factor) for c in colour)
+            console.ch[y, x] = ord(TIER_BY_ID[under.tier]["symbol"])
 
 
 # Other fonts to try if the bundled one is missing.
@@ -399,26 +777,56 @@ FALLBACK_FONTS = [
 ]
 
 
-def load_tileset():
+def load_tileset(tile_size=TILE_SIZE):
     """Load the bundled font, or another monospace font if it is missing."""
     if os.path.exists(FONT_PATH):
-        return tcod.tileset.load_truetype_font(FONT_PATH, TILE_SIZE, TILE_SIZE)
+        return tcod.tileset.load_truetype_font(FONT_PATH, tile_size, tile_size)
     for path in FALLBACK_FONTS:
         if os.path.exists(path):
             print(f"Warning: the font {FONT_PATH} is missing, using {path} instead.")
-            return tcod.tileset.load_truetype_font(path, TILE_SIZE, TILE_SIZE)
+            return tcod.tileset.load_truetype_font(path, tile_size, tile_size)
     raise SystemExit(f"Cannot open the game window: the font file {FONT_PATH} is missing. "
                      "Please restore the fonts/ folder.")
+
+
+def desktop_usable_size():
+    """Usable desktop size in pixels, or None if SDL cannot say."""
+    try:
+        from tcod.sdl.video import lib
+        tcod.lib.SDL_Init(tcod.lib.SDL_INIT_VIDEO)
+        display = lib.SDL_GetPrimaryDisplay()
+        rect = tcod.ffi.new("SDL_Rect *")
+        if lib.SDL_GetDisplayUsableBounds(display, rect) and rect.w > 0 and rect.h > 0:
+            return int(rect.w), int(rect.h)
+    except Exception:
+        return None
+    return None
+
+
+def starting_window_size():
+    """A windowed size that fits the desktop, scaling down if needed."""
+    native_w = WINDOW_COLUMNS * TILE_SIZE
+    native_h = WINDOW_ROWS * TILE_SIZE
+    usable = desktop_usable_size()
+    if usable is None:
+        return native_w, native_h
+    max_w, max_h = usable
+    # Leave a little room for the title bar when the usable area is the full screen.
+    max_h = max(1, max_h - 8)
+    scale = min(1.0, max_w / native_w, max_h / native_h)
+    return max(320, int(native_w * scale)), max(180, int(native_h * scale))
+
+
+def present_console(context, console):
+    """Show the console, keeping its shape and scaling to the window."""
+    context.present(console, keep_aspect=True, integer_scaling=False)
 
 
 def run_viewer(seed=0, max_frames=None, keys_for_test=None):
     """Open the viewer window. The optional arguments are only used for testing."""
     viewer = Viewer(seed)
-    width = WINDOW_COLUMNS
-    height = WINDOW_ROWS
-
-    # Use the font bundled with the game, so it looks the same on every computer.
     tileset = load_tileset()
+    window_w, window_h = starting_window_size()
 
     keys = tcod.event.KeySym
     moves = {
@@ -426,46 +834,179 @@ def run_viewer(seed=0, max_frames=None, keys_for_test=None):
         keys.W: (0, -1), keys.S: (0, 1), keys.A: (-1, 0), keys.D: (1, 0),
     }
 
-    with tcod.context.new(columns=width, rows=height, tileset=tileset,
-                          title="Charter & Cinders") as context:
-        console = tcod.console.Console(width, height)
+    flags = tcod.sdl.video.WindowFlags.RESIZABLE
+    with tcod.context.new(width=window_w, height=window_h, tileset=tileset,
+                          title="Charter & Cinders", sdl_window_flags=flags) as context:
+        console = tcod.console.Console(WINDOW_COLUMNS, WINDOW_ROWS)
         frames = 0
         running = True
         while running:
+            viewer.update_hover()
             viewer.draw(console)
-            context.present(console)
+            present_console(context, console)
             frames += 1
             if max_frames is not None and frames >= max_frames:
                 break
             if keys_for_test is not None:
-                # Testing only: pretend these keys were pressed, one per frame.
                 events = [tcod.event.KeyDown(scancode=tcod.event.Scancode.UNKNOWN, sym=keys_for_test.pop(0), mod=tcod.event.Modifier(0))] if keys_for_test else []
             else:
-                events = tcod.event.wait()
+                # A short timeout lets the hover tooltip appear without a key press.
+                events = tcod.event.wait(0.05)
             for event in events:
-                if isinstance(event, tcod.event.Quit):
-                    running = False
-                elif isinstance(event, tcod.event.KeyDown):
-                    key = event.sym
-                    if key in moves:
-                        dx, dy = moves[key]
-                        if event.mod & tcod.event.Modifier.SHIFT:
-                            dx, dy = dx * FAST_STEP, dy * FAST_STEP
-                        viewer.move(dx, dy)
-                    elif key in (keys.RETURN, keys.KP_ENTER, keys.Z):
-                        viewer.zoom_in()
-                    elif key == keys.X:
-                        viewer.zoom_out()
-                    elif key == keys.ESCAPE:
-                        if not viewer.zoom_out():
-                            running = False
-                    elif key == keys.T:
-                        if event.mod & tcod.event.Modifier.SHIFT:
-                            viewer.advance(12)
-                        else:
-                            viewer.advance(1)
-                    elif key == keys.R:
-                        viewer.new_world(int(np.random.SeedSequence().entropy % 1_000_000))
-                    elif key == keys.Q:
-                        running = False
+                event = context.convert_event(event)
+                running = _handle_event(viewer, context, event, keys, moves) and running
     return viewer
+
+
+def _handle_event(viewer, context, event, keys, moves):
+    """Handle one event. Returns False when the window should close."""
+    if isinstance(event, tcod.event.Quit):
+        viewer.confirm = "quit"
+        return True
+    if isinstance(event, tcod.event.MouseMotion):
+        viewer.last_input = "mouse"
+        tile = getattr(event, "tile", None)
+        if tile is None:
+            viewer.mouse_map = None
+            viewer._hide_tooltip()
+            return True
+        x, y = int(tile.x), int(tile.y)
+        if viewer._on_map(x, y) and not viewer._modal_open():
+            viewer.mouse_map = (x, y)
+        else:
+            viewer.mouse_map = None
+            viewer._hide_tooltip()
+        return True
+    if isinstance(event, tcod.event.MouseButtonDown) and event.button == tcod.event.MouseButton.LEFT:
+        tile = getattr(event, "tile", None)
+        if tile is not None:
+            viewer.handle_map_click(int(tile.x), int(tile.y))
+        return True
+    if isinstance(event, tcod.event.MouseWheel):
+        tile = getattr(event, "tile", None)
+        if tile is not None and int(tile.x) >= 58:
+            viewer.change_group_page(-1 if event.y > 0 else 1)
+        return True
+    if not isinstance(event, tcod.event.KeyDown):
+        return True
+
+    key = event.sym
+    viewer.last_input = "keyboard"
+
+    if viewer.confirm is not None:
+        if key in (keys.RETURN, keys.KP_ENTER):
+            action = viewer.confirm
+            viewer.confirm = None
+            if action == "quit":
+                return False
+            if action == "new_world":
+                viewer.new_world(int(np.random.SeedSequence().entropy % 1_000_000))
+        elif key == keys.ESCAPE:
+            viewer.confirm = None
+        return True
+
+    if viewer.show_help:
+        if key in (keys.F1, keys.ESCAPE):
+            viewer.show_help = False
+        return True
+    if viewer.show_full_legend:
+        if key in (keys.F2, keys.ESCAPE):
+            viewer.show_full_legend = False
+        return True
+
+    if key == keys.F1:
+        viewer.show_help = True
+        viewer._hide_tooltip()
+        return True
+    if key == keys.F2:
+        viewer.show_full_legend = True
+        viewer._hide_tooltip()
+        return True
+    if key == keys.F11:
+        context.sdl_window.fullscreen = not context.sdl_window.fullscreen
+        return True
+    if key == keys.ESCAPE:
+        if viewer.panel_focus == "panel":
+            viewer.panel_focus = "map"
+            return True
+        viewer.zoom_out()
+        return True
+    if key == keys.Q:
+        viewer.confirm = "quit"
+        return True
+    if key == keys.R:
+        viewer.confirm = "new_world"
+        return True
+
+    if key == keys.TAB:
+        viewer.toggle_focus()
+        return True
+    if key == keys.P:
+        viewer.toggle_panel_tab()
+        return True
+    if key == keys.N:
+        viewer.show_labels = not viewer.show_labels
+        return True
+    if key == keys.V:
+        viewer.cycle_overlay()
+        return True
+    if key == keys.G:
+        viewer.cycle_sort()
+        return True
+    if key == keys.L:
+        viewer.add_log("The message log keeps the latest events.")
+        return True
+
+    if viewer.panel_focus == "panel":
+        if key == keys.UP:
+            viewer.move_group(-1)
+            return True
+        if key == keys.DOWN:
+            viewer.move_group(1)
+            return True
+        if key == keys.PAGEUP:
+            viewer.change_group_page(-1)
+            return True
+        if key == keys.PAGEDOWN:
+            viewer.change_group_page(1)
+            return True
+
+    if key in moves:
+        dx, dy = moves[key]
+        if event.mod & tcod.event.Modifier.SHIFT:
+            dx, dy = dx * FAST_STEP, dy * FAST_STEP
+        viewer.move(dx, dy)
+        return True
+    if key in (keys.RETURN, keys.KP_ENTER, keys.Z):
+        viewer.zoom_in()
+        return True
+    if key == keys.X:
+        viewer.zoom_out()
+        return True
+    if key in (keys.N1, keys.KP_1):
+        viewer.set_zoom("local")
+        return True
+    if key in (keys.N2, keys.KP_2):
+        viewer.set_zoom("region")
+        return True
+    if key in (keys.N3, keys.KP_3):
+        viewer.set_zoom("world")
+        return True
+    if key == keys.SPACE:
+        found = viewer.settlement_under_cursor()
+        if found is not None:
+            viewer.select_settlement(found)
+        return True
+    if key == keys.LEFTBRACKET:
+        viewer.cycle_settlement(-1)
+        return True
+    if key == keys.RIGHTBRACKET:
+        viewer.cycle_settlement(1)
+        return True
+    if key == keys.T:
+        if event.mod & tcod.event.Modifier.SHIFT:
+            viewer.advance(12)
+        else:
+            viewer.advance(1)
+        return True
+    return True

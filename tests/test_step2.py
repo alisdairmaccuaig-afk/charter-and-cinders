@@ -182,6 +182,216 @@ def test_speed_and_cli():
     assert check_speed_and_cli()
 
 
+def _region_viewer_with_falingcaster():
+    """Seed 42, region 10, 6, with Falingcaster pinned."""
+    import tcod
+
+    from charter_and_cinders.settlement_ui import settlement_region_pos
+    from charter_and_cinders.viewer import WINDOW_COLUMNS, WINDOW_ROWS, Viewer
+
+    viewer = Viewer(42)
+    faling = next(s for s in viewer.sim.settlements if s.name == "Falingcaster")
+    white = next(s for s in viewer.sim.settlements if s.name == "Whiterwick")
+    viewer.wx, viewer.wy = faling.x, faling.y
+    viewer.zoom_in()
+    viewer.select_settlement(faling)
+    console = tcod.console.Console(WINDOW_COLUMNS, WINDOW_ROWS)
+    viewer.draw(console)
+    return viewer, console, faling, white, settlement_region_pos
+
+
+def _screen_of_region_tile(viewer, mx, my):
+    from charter_and_cinders.settlement_ui import MAP_LEFT, MAP_TOP
+    return MAP_LEFT + mx - viewer.cam_x, MAP_TOP + my - viewer.cam_y
+
+
+def test_tooltip_text_for_whiterwick():
+    from charter_and_cinders.settlement_ui import tooltip_lines
+    from charter_and_cinders.simulation import Simulation
+
+    sim = Simulation(42)
+    hamlet = next(s for s in sim.settlements if s.name == "Whiterwick")
+    lines = tooltip_lines(hamlet)
+    assert lines[0].endswith(f"Whiterwick - {hamlet.tier_name}")
+    assert f"Population: {int(round(hamlet.population)):,}" in lines[1]
+    if hamlet.food_balance > 0:
+        assert lines[2].startswith("+ Food surplus:")
+    elif hamlet.food_balance < 0:
+        assert lines[2].startswith("! Shortage:")
+    else:
+        assert lines[2].startswith("= Balanced:")
+    assert "Happiness:" in lines[3]
+    assert lines[4] == "Click or Space: select"
+
+
+def test_hover_does_not_change_selection():
+    viewer, console, faling, white, settlement_region_pos = _region_viewer_with_falingcaster()
+    mx, my = settlement_region_pos(white)
+    # Put the hamlet on screen if the camera is centred on the city.
+    viewer.rx, viewer.ry = mx, my
+    viewer.draw(console)
+    sx, sy = _screen_of_region_tile(viewer, mx, my)
+    viewer.last_input = "mouse"
+    viewer.mouse_map = (sx, sy)
+    viewer.hover_id = None
+    viewer.update_hover(now=0.0)
+    viewer.update_hover(now=1.0)
+    assert viewer.selected_settlement_id == faling.id
+    assert viewer.tooltip_id == white.id
+    assert any("Whiterwick" in line for line in viewer.tooltip_text())
+
+
+def test_clicking_a_label_selects_that_settlement():
+    viewer, console, faling, white, settlement_region_pos = _region_viewer_with_falingcaster()
+    viewer.selected_settlement_id = None
+    viewer.panel_tab = "tile"
+    mx, my = settlement_region_pos(faling)
+    viewer.rx, viewer.ry = mx, my
+    viewer.draw(console)
+    # The name sits to the right of the glyph.
+    sx, sy = _screen_of_region_tile(viewer, mx, my)
+    viewer.handle_map_click(sx + 2, sy)
+    assert viewer.selected_settlement_id == faling.id
+    assert viewer.panel_tab == "settlement"
+
+
+def test_moving_away_keeps_the_pinned_settlement():
+    viewer, console, faling, white, settlement_region_pos = _region_viewer_with_falingcaster()
+    viewer.move(3, 3)
+    viewer.draw(console)
+    assert viewer.selected_settlement_id == faling.id
+    # Empty ground opens the Tile tab and still keeps the pin.
+    viewer.handle_map_click(2, 2)
+    assert viewer.selected_settlement_id == faling.id
+    assert viewer.panel_tab == "tile"
+
+
+def test_paging_reaches_every_group():
+    from charter_and_cinders.settlement_ui import GROUPS_PER_PAGE, page_count
+    from charter_and_cinders.viewer import Viewer
+
+    viewer = Viewer(42)
+    viewer.sim.run(120)
+    biggest = max(viewer.sim.settlements, key=lambda s: len(s.groups))
+    assert len(biggest.groups) >= 100
+    viewer.wx, viewer.wy = biggest.x, biggest.y
+    viewer.zoom_in()
+    viewer.select_settlement(biggest)
+    seen = set()
+    pages = page_count(len(viewer.visible_groups(biggest)))
+    for _ in range(pages):
+        groups = viewer.visible_groups(biggest)
+        start = viewer.group_page * GROUPS_PER_PAGE
+        for group in groups[start:start + GROUPS_PER_PAGE]:
+            seen.add((group.race, group.subrace, group.profession, group.social_class))
+        viewer.change_group_page(1)
+    assert len(seen) == len(biggest.groups)
+
+
+def test_tick_keeps_the_selected_group_when_it_still_exists():
+    from charter_and_cinders.settlement_ui import group_key
+
+    viewer, console, faling, white, settlement_region_pos = _region_viewer_with_falingcaster()
+    groups = viewer.visible_groups(faling)
+    viewer.group_index = 2
+    wanted = group_key(groups[2])
+    viewer.advance(1)
+    faling = viewer.selected_settlement()
+    groups = viewer.visible_groups(faling)
+    current = group_key(groups[viewer.group_index])
+    remaining = {group_key(g) for g in groups}
+    if wanted in remaining:
+        assert current == wanted
+    else:
+        assert current in remaining
+
+
+def test_overlays_distinguish_tiers_without_colour():
+    from charter_and_cinders.settlement_ui import (
+        food_mark,
+        overlay_label,
+        population_overlay_count,
+    )
+    from charter_and_cinders.settlements import TIER_BY_ID
+
+    viewer, console, faling, white, settlement_region_pos = _region_viewer_with_falingcaster()
+    glyphs = {TIER_BY_ID[s.tier]["symbol"] for s in (faling, white)}
+    assert TIER_BY_ID[faling.tier]["symbol"] in glyphs
+    assert TIER_BY_ID[white.tier]["symbol"] in glyphs
+    assert TIER_BY_ID[faling.tier]["symbol"] != TIER_BY_ID[white.tier]["symbol"]
+    for overlay in ("terrain", "food", "population"):
+        city = overlay_label(faling, overlay, show_name=True)
+        hamlet = overlay_label(white, overlay, show_name=True)
+        assert "Falingcaster" in city
+        assert "Whiterwick" in hamlet
+        if overlay == "food":
+            assert food_mark(faling.food_balance) in city
+            assert food_mark(white.food_balance) in hamlet
+        if overlay == "population":
+            assert population_overlay_count(faling.population) in city
+            assert population_overlay_count(white.population) in hamlet
+
+
+def test_panel_and_tooltip_stay_inside_their_areas():
+    viewer, console, faling, white, settlement_region_pos = _region_viewer_with_falingcaster()
+    mx, my = settlement_region_pos(faling)
+    viewer.rx, viewer.ry = mx, my
+    viewer.last_input = "keyboard"
+    viewer.draw(console)
+    # Map rows keep the divider in column 58; panel text starts at column 60.
+    for y in range(1, 47):
+        assert chr(int(console.ch[y, 58])) == "│"
+    name = "".join(chr(int(console.ch[2, x])) for x in range(60, 96))
+    assert "Falingcaster" in name
+    # Tooltip, if shown, stays on the map.
+    if viewer.tooltip_id is not None:
+        from charter_and_cinders.settlement_ui import (
+            MAP_HEIGHT,
+            MAP_LEFT,
+            MAP_TOP,
+            MAP_WIDTH,
+        )
+        # The frame uses box-drawing characters; find the top-left corner.
+        found = False
+        for y in range(MAP_TOP, MAP_TOP + MAP_HEIGHT):
+            for x in range(MAP_LEFT, MAP_LEFT + MAP_WIDTH):
+                if chr(int(console.ch[y, x])) == "┌":
+                    found = True
+                    assert x + 10 < MAP_LEFT + MAP_WIDTH
+                    assert y + 6 < MAP_TOP + MAP_HEIGHT
+        assert found
+
+
+def test_panel_food_fields_follow_the_rebalanced_simulation():
+    """The pinned panel still draws after trade, using the new food balance."""
+    from charter_and_cinders.settlement_ui import food_balance_line, food_flow_line
+
+    viewer, console, faling, white, settlement_region_pos = _region_viewer_with_falingcaster()
+    viewer.advance(1)
+    settlement = viewer.selected_settlement()
+    expected = (
+        settlement.food_produced + settlement.food_imported - settlement.food_exported
+    ) - settlement.food_eaten
+    assert settlement.food_balance == expected
+    viewer.draw(console)
+    row6 = "".join(chr(int(console.ch[6, x])) for x in range(60, 96))
+    row7 = "".join(chr(int(console.ch[7, x])) for x in range(60, 96))
+    flow = food_flow_line(settlement)
+    balance_line, _colour = food_balance_line(settlement.food_balance)
+    assert flow[:12] in row6 or "Produced:" in row6 or row6.strip().startswith("P ")
+    assert balance_line[:10] in row7
+
+
+def test_keyboard_cursor_shows_the_same_tooltip():
+    viewer, console, faling, white, settlement_region_pos = _region_viewer_with_falingcaster()
+    mx, my = settlement_region_pos(white)
+    viewer.rx, viewer.ry = mx, my
+    viewer.last_input = "keyboard"
+    viewer.draw(console)
+    assert viewer.tooltip_id == white.id
+    assert viewer.tooltip_text()[0].endswith("Whiterwick - Hamlet")
+
+
 def main():
     results = {
         "determinism": check_determinism(),
