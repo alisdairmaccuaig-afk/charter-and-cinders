@@ -1,5 +1,5 @@
 /* Cache the runtime and wheels. The page itself is always checked on the network. */
-const CACHE = "charter-cinders-0167645e451b";
+const CACHE = "charter-cinders-0c51daff4f71";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());

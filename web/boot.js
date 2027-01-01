@@ -1,6 +1,6 @@
 /* Boot overlay, local runtime redirect, staged progress and Retry. */
 (function () {
-  window.ccCacheName = "charter-cinders-0167645e451b";
+  window.ccCacheName = "charter-cinders-0c51daff4f71";
   const STALL_MS = 30000;
   const IDLE_MS = 60000;
   const CDN_HOST = "https://pygame-web.github.io/cdn/";
