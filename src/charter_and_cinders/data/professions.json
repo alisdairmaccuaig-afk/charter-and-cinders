@@ -1,0 +1,25 @@
+{
+  "_note": "Economic professions, based on the game's skill list. 'needs' lists the nearby terrain that helps this profession (empty = works anywhere). 'building' is a building that helps it. 'food' marks professions that produce food. 'specialist' professions are more common in towns and cities. 'class' is the usual social class.",
+  "professions": [
+    {"id": "farming",    "name": "Farming",    "needs": ["farmland", "grassland", "savannah"], "food": true,  "specialist": false, "class": "peasant"},
+    {"id": "fisherman",  "name": "Fisherman",  "needs": ["coast", "river", "lake"],            "food": true,  "specialist": false, "class": "peasant"},
+    {"id": "hunter",     "name": "Hunter",     "needs": ["woods", "taiga", "savannah", "steppe", "hills"], "food": true, "specialist": false, "class": "peasant"},
+    {"id": "lumberjack", "name": "Lumberjack", "needs": ["woods", "taiga"],                    "food": false, "specialist": false, "class": "peasant"},
+    {"id": "miner",      "name": "Miner",      "needs": ["hills", "mountains"],                "food": false, "specialist": false, "class": "peasant"},
+    {"id": "mason",      "name": "Mason",      "needs": ["hills", "mountains"],                "food": false, "specialist": false, "class": "peasant"},
+    {"id": "carpenter",  "name": "Carpenter",  "needs": ["woods", "taiga"],                    "food": false, "specialist": false, "class": "peasant"},
+    {"id": "smithing",   "name": "Smithing",   "needs": [], "building": "workshop",            "food": false, "specialist": false, "class": "burgher"},
+    {"id": "brewing",    "name": "Brewing",    "needs": ["farmland", "grassland"],             "food": false, "specialist": false, "class": "burgher"},
+    {"id": "cook",       "name": "Chef/Cook",  "needs": [],                                  "food": false, "specialist": false, "class": "burgher"},
+    {"id": "butcher",    "name": "Butcher",    "needs": ["grassland", "farmland", "savannah"], "food": false, "specialist": false, "class": "peasant"},
+    {"id": "craftsman",  "name": "Craftsman",  "needs": [], "building": "workshop",            "food": false, "specialist": true,  "class": "burgher"},
+    {"id": "fletching",  "name": "Fletching",  "needs": ["woods", "taiga"],                    "food": false, "specialist": false, "class": "burgher"},
+    {"id": "trader",     "name": "Trader",     "needs": [],                                  "food": false, "specialist": true,  "class": "burgher"},
+    {"id": "banking",    "name": "Banking",    "needs": [],                                  "food": false, "specialist": true,  "class": "burgher"},
+    {"id": "scholar",    "name": "Scholar",    "needs": [], "building": "church",              "food": false, "specialist": true,  "class": "burgher"},
+    {"id": "musician",   "name": "Musician",   "needs": [],                                  "food": false, "specialist": true,  "class": "burgher"},
+    {"id": "alchemy",    "name": "Alchemy",    "needs": [], "building": "workshop",            "food": false, "specialist": true,  "class": "burgher"},
+    {"id": "magician",   "name": "Magician",   "needs": [],                                  "food": false, "specialist": true,  "class": "burgher"},
+    {"id": "wizard",     "name": "Wizard",     "needs": [],                                  "food": false, "specialist": true,  "class": "noble"}
+  ]
+}

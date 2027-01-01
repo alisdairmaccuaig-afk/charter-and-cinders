@@ -1,0 +1,6 @@
+{
+  "_note": "Pieces for the settlement name generator. A name is a start + an optional middle + an end.",
+  "starts": ["Ash", "Bel", "Bran", "Dun", "Elm", "Fal", "Glen", "Har", "Kel", "Lin", "Mar", "Nor", "Oak", "Pen", "Raven", "Stone", "Thorn", "Wen", "Whit", "Yar", "Ald", "Bren", "Cor", "Dray", "Ever", "Frost", "Grey", "Hart", "Iron", "Lang"],
+  "middles": ["", "", "", "a", "en", "er", "ing", "le"],
+  "ends": ["ford", "ton", "wick", "bury", "haven", "moor", "dale", "stead", "bridge", "field", "gate", "holm", "mere", "thorpe", "worth", "by", "caster", "mouth", "well", "cross"]
+}

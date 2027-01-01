@@ -1,0 +1,102 @@
+{
+  "_note": "Settlement tiers, smallest first. Symbols and colours come from the Lead Artist (docs/art/settlements.json) and can be swapped here without touching the code. 'symbol' is the character drawn on the map, 'colour' is its text colour and 'background' (optional) is drawn behind it.",
+  "minimum_spacing": 4,
+  "tiers": [
+    {
+      "id": "hamlet",
+      "name": "Hamlet",
+      "min_population": 0,
+      "symbol": "∙",
+      "colour": [
+        205,
+        185,
+        135
+      ],
+      "buildings": [],
+      "background": [
+        30,
+        25,
+        20
+      ]
+    },
+    {
+      "id": "village",
+      "name": "Village",
+      "min_population": 300,
+      "symbol": "o",
+      "colour": [
+        225,
+        205,
+        160
+      ],
+      "buildings": [
+        "church"
+      ],
+      "background": [
+        30,
+        25,
+        20
+      ]
+    },
+    {
+      "id": "town",
+      "name": "Town",
+      "min_population": 1500,
+      "symbol": "O",
+      "colour": [
+        240,
+        232,
+        210
+      ],
+      "buildings": [
+        "church",
+        "workshop"
+      ],
+      "background": [
+        30,
+        25,
+        20
+      ]
+    },
+    {
+      "id": "city",
+      "name": "City",
+      "min_population": 6000,
+      "symbol": "☼",
+      "colour": [
+        255,
+        190,
+        70
+      ],
+      "buildings": [
+        "church",
+        "workshop"
+      ],
+      "background": [
+        30,
+        25,
+        20
+      ]
+    },
+    {
+      "id": "capital",
+      "name": "Capital",
+      "min_population": 12000,
+      "symbol": "Ω",
+      "colour": [
+        255,
+        215,
+        0
+      ],
+      "background": [
+        110,
+        20,
+        30
+      ],
+      "buildings": [
+        "church",
+        "workshop"
+      ]
+    }
+  ]
+}

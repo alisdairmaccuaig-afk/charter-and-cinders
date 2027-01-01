@@ -1,0 +1,7 @@
+{
+  "_note": "Buildings a settlement can have. More buildings (and roads, canals and so on) come in later steps.",
+  "buildings": [
+    {"id": "church", "name": "Church", "happiness_bonus": 3},
+    {"id": "workshop", "name": "Workshop", "happiness_bonus": 1}
+  ]
+}
