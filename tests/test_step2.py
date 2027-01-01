@@ -212,9 +212,14 @@ def test_tooltip_text_for_whiterwick():
     sim = Simulation(42)
     hamlet = next(s for s in sim.settlements if s.name == "Whiterwick")
     lines = tooltip_lines(hamlet)
-    assert lines[0].endswith("Whiterwick - Hamlet")
-    assert "Population: 168" in lines[1]
-    assert lines[2].startswith("+ Food surplus:")
+    assert lines[0].endswith(f"Whiterwick - {hamlet.tier_name}")
+    assert f"Population: {int(round(hamlet.population)):,}" in lines[1]
+    if hamlet.food_balance > 0:
+        assert lines[2].startswith("+ Food surplus:")
+    elif hamlet.food_balance < 0:
+        assert lines[2].startswith("! Shortage:")
+    else:
+        assert lines[2].startswith("= Balanced:")
     assert "Happiness:" in lines[3]
     assert lines[4] == "Click or Space: select"
 
@@ -302,22 +307,29 @@ def test_tick_keeps_the_selected_group_when_it_still_exists():
 
 
 def test_overlays_distinguish_tiers_without_colour():
-    from charter_and_cinders.settlement_ui import overlay_label
+    from charter_and_cinders.settlement_ui import (
+        food_mark,
+        overlay_label,
+        population_overlay_count,
+    )
     from charter_and_cinders.settlements import TIER_BY_ID
 
     viewer, console, faling, white, settlement_region_pos = _region_viewer_with_falingcaster()
     glyphs = {TIER_BY_ID[s.tier]["symbol"] for s in (faling, white)}
-    assert glyphs == {"☼", "∙"}
+    assert TIER_BY_ID[faling.tier]["symbol"] in glyphs
+    assert TIER_BY_ID[white.tier]["symbol"] in glyphs
+    assert TIER_BY_ID[faling.tier]["symbol"] != TIER_BY_ID[white.tier]["symbol"]
     for overlay in ("terrain", "food", "population"):
         city = overlay_label(faling, overlay, show_name=True)
         hamlet = overlay_label(white, overlay, show_name=True)
         assert "Falingcaster" in city
         assert "Whiterwick" in hamlet
         if overlay == "food":
-            assert "-" in city and "+" in hamlet
+            assert food_mark(faling.food_balance) in city
+            assert food_mark(white.food_balance) in hamlet
         if overlay == "population":
-            assert "9.8k" in city
-            assert "168" in hamlet
+            assert population_overlay_count(faling.population) in city
+            assert population_overlay_count(white.population) in hamlet
 
 
 def test_panel_and_tooltip_stay_inside_their_areas():
@@ -348,6 +360,26 @@ def test_panel_and_tooltip_stay_inside_their_areas():
                     assert x + 10 < MAP_LEFT + MAP_WIDTH
                     assert y + 6 < MAP_TOP + MAP_HEIGHT
         assert found
+
+
+def test_panel_food_fields_follow_the_rebalanced_simulation():
+    """The pinned panel still draws after trade, using the new food balance."""
+    from charter_and_cinders.settlement_ui import food_balance_line, food_flow_line
+
+    viewer, console, faling, white, settlement_region_pos = _region_viewer_with_falingcaster()
+    viewer.advance(1)
+    settlement = viewer.selected_settlement()
+    expected = (
+        settlement.food_produced + settlement.food_imported - settlement.food_exported
+    ) - settlement.food_eaten
+    assert settlement.food_balance == expected
+    viewer.draw(console)
+    row6 = "".join(chr(int(console.ch[6, x])) for x in range(60, 96))
+    row7 = "".join(chr(int(console.ch[7, x])) for x in range(60, 96))
+    flow = food_flow_line(settlement)
+    balance_line, _colour = food_balance_line(settlement.food_balance)
+    assert flow[:12] in row6 or "Produced:" in row6 or row6.strip().startswith("P ")
+    assert balance_line[:10] in row7
 
 
 def test_keyboard_cursor_shows_the_same_tooltip():

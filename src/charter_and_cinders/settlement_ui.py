@@ -125,6 +125,27 @@ def food_mark(balance):
     return "="
 
 
+def food_flow_line(settlement):
+    """Produced and eaten food, plus trade when the settlement bought or sold any.
+
+    After the population rebalance, food_balance also counts imported and
+    exported food, so the panel has to show those amounts as well.
+    """
+    produced = format_count(settlement.food_produced)
+    eaten = format_count(settlement.food_eaten)
+    imported = round_count(getattr(settlement, "food_imported", 0.0))
+    exported = round_count(getattr(settlement, "food_exported", 0.0))
+    if imported or exported:
+        return clip(
+            f"P {compact_count(settlement.food_produced, 6)}"
+            f" In {compact_count(imported, 5)}"
+            f" Out {compact_count(exported, 5)}"
+            f" Eat {compact_count(settlement.food_eaten, 6)}",
+            PANEL_WIDTH,
+        )
+    return f"Produced: {produced} | Eaten: {eaten}"
+
+
 def food_balance_line(balance):
     """Panel line such as '! Shortage: -9,616 food / month'."""
     amount = format_count(abs(balance))
@@ -540,9 +561,7 @@ def draw_settlement_panel(console, viewer, settlement):
     print_clipped(console, left, 3, f"{settlement.tier_name} in {continent}", width, fg=HEADING, bg=bg)
     print_clipped(console, left, 4, f"Population: {format_count(settlement.population)}", width, fg=TEXT, bg=bg)
     print_clipped(console, left, 5, f"Buildings: {building_names(settlement)}", width, fg=TEXT, bg=bg)
-    produced = format_count(settlement.food_produced)
-    eaten = format_count(settlement.food_eaten)
-    print_clipped(console, left, 6, f"Produced: {produced} | Eaten: {eaten}", width, fg=TEXT, bg=bg)
+    print_clipped(console, left, 6, food_flow_line(settlement), width, fg=TEXT, bg=bg)
     food_line, food_colour = food_balance_line(settlement.food_balance)
     print_clipped(console, left, 7, food_line, width, fg=food_colour, bg=bg)
     print_clipped(console, left, 8, f"Happiness: {settlement.happiness:.0f}/100", width, fg=TEXT, bg=bg)
