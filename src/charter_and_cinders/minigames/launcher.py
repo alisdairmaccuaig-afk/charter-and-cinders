@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 
 import pygame
 
@@ -42,6 +43,10 @@ async def run_launcher(screen=None, embedded=False):
     clock = FrameClock()
     running = True
     leave = "quit"
+    smoke_frames = _smoke_frame_limit()
+    frames = 0
+    if smoke_frames is not None:
+        _draw_smoke_frames(screen)
     while running:
         clock.tick(60)
         size = screen.get_size()
@@ -96,10 +101,37 @@ async def run_launcher(screen=None, embedded=False):
                 pointer,
             )
             pygame.display.flip()
+            frames += 1
+            if smoke_frames is not None and frames >= smoke_frames:
+                running = False
+                leave = "quit"
         await asyncio.sleep(0)
     if own_window:
         pygame.quit()
     return leave
+
+
+def _smoke_frame_limit():
+    """Optional frame cap for headless smoke tests. Unused in normal play."""
+    raw = os.environ.get("CHARTER_SMOKE_FRAMES")
+    if not raw:
+        return None
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return 1
+
+
+def _draw_smoke_frames(screen):
+    """Draw one frame of each minigame so a frozen build can prove they load."""
+    from charter_and_cinders.minigames.caravan import CaravanScreen
+    from charter_and_cinders.minigames.forge import ForgeGame
+    from charter_and_cinders.minigames.tavern_dice import TavernDiceScreen
+
+    ForgeGame().draw(screen)
+    CaravanScreen().draw(screen)
+    TavernDiceScreen().draw(screen)
+    pygame.display.flip()
 
 
 def run():

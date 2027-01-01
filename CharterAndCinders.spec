@@ -5,13 +5,16 @@ Produces dist/CharterAndCinders/ with:
   CharterAndCinders.exe          windowed game launcher (no console)
   CharterAndCinders-console.exe  console twin used for headless smoke tests
 
+The desktop map, F3 minigames, pygame-ce, package JSON, fonts, title art
+and title audio are included. The browser build folder web/ is left out.
+
 Build from the repository root:
   pyinstaller --noconfirm CharterAndCinders.spec
 """
 
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_all, collect_data_files
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
 
 ROOT = Path(SPECPATH)
 PKG = ROOT / "src" / "charter_and_cinders"
@@ -23,14 +26,10 @@ datas += [
     (str(PKG / "fonts"), "charter_and_cinders/fonts"),
 ]
 
-# Optional music and sound effects live at the repository root.
-audio_dir = ROOT / "assets" / "audio"
-if audio_dir.is_dir():
-    datas.append((str(audio_dir), "assets/audio"))
-
-images_dir = ROOT / "assets" / "images"
-if images_dir.is_dir():
-    datas.append((str(images_dir), "assets/images"))
+# Title picture, title theme and any later audio live at the repository root.
+assets_dir = ROOT / "assets"
+if assets_dir.is_dir():
+    datas.append((str(assets_dir), "assets"))
 
 binaries = []
 hiddenimports = [
@@ -55,6 +54,7 @@ hiddenimports = [
     "tcod.sdl",
     "pygame",
 ]
+hiddenimports += collect_submodules("charter_and_cinders.minigames")
 
 for package_name in ("tcod", "numpy", "pygame"):
     collected_datas, collected_binaries, collected_hidden = collect_all(package_name)
@@ -62,23 +62,45 @@ for package_name in ("tcod", "numpy", "pygame"):
     binaries += collected_binaries
     hiddenimports += collected_hidden
 
+
+def _source_path(item):
+    return str(item[0]).replace("\\", "/")
+
+
 # pygame-ce ships HTML docs that the frozen game never opens.
+# The browser build lives in web/ and must not ride along in the desktop exe.
 datas = [
     item for item in datas
-    if "/pygame/docs/" not in str(item[0]).replace("\\", "/")
-    and "\\pygame\\docs\\" not in str(item[0])
+    if "/pygame/docs/" not in _source_path(item)
+    and "/web/" not in _source_path(item)
+    and not _source_path(item).endswith("/web")
 ]
 
-# Title art is not on main yet. Use an .ico if one is added later.
-icon = None
-for candidate in (
-    ROOT / "assets" / "icon.ico",
-    ROOT / "assets" / "images" / "icon.ico",
-    ROOT / "assets" / "images" / "title.ico",
-):
-    if candidate.is_file():
-        icon = str(candidate)
-        break
+
+def _windows_icon():
+    """Use an .ico if present, otherwise make one from the title picture."""
+    for candidate in (
+        ROOT / "assets" / "icon.ico",
+        ROOT / "assets" / "images" / "icon.ico",
+        ROOT / "assets" / "images" / "title.ico",
+        ROOT / "packaging" / "charter.ico",
+    ):
+        if candidate.is_file():
+            return str(candidate)
+    title = ROOT / "assets" / "images" / "title.jpg"
+    if not title.is_file():
+        return None
+    try:
+        from PIL import Image
+    except ImportError:
+        return None
+    ico = ROOT / "packaging" / "charter.ico"
+    image = Image.open(title).convert("RGBA")
+    image.save(ico, sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (256, 256)])
+    return str(ico)
+
+
+icon = _windows_icon()
 
 a = Analysis(
     [str(ROOT / "main.py")],
@@ -89,7 +111,17 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[str(ROOT / "packaging" / "rthook_frozen.py")],
-    excludes=["pytest", "ruff", "tkinter"],
+    excludes=[
+        "pytest",
+        "ruff",
+        "tkinter",
+        "pygbag",
+        "charter_and_cinders.web_assets",
+        "charter_and_cinders.web_camera",
+        "charter_and_cinders.web_info",
+        "charter_and_cinders.web_layout",
+        "charter_and_cinders.web_viewer",
+    ],
     noarchive=False,
     optimize=0,
 )

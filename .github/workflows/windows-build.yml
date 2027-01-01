@@ -23,7 +23,7 @@ jobs:
       - name: Install the game and PyInstaller
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[audio]"
+          pip install -e ".[audio,minigames]"
           pip install pyinstaller
 
       - name: Build one-folder app
@@ -47,11 +47,17 @@ jobs:
           foreach ($needed in @(
             "charter_and_cinders\data\terrain.json",
             "charter_and_cinders\data\settlements.json",
-            "charter_and_cinders\fonts\DejaVuSansMono.ttf"
+            "charter_and_cinders\fonts\DejaVuSansMono.ttf",
+            "assets\audio\title.ogg",
+            "assets\images\title.jpg"
           )) {
             $path = Join-Path $internal $needed
             if (-not (Test-Path $path)) { throw "Frozen package data missing: $needed" }
           }
+
+          $webLeak = Get-ChildItem -Path $bundle -Recurse -Directory -Filter "web" -ErrorAction SilentlyContinue
+          if ($webLeak) { throw "The web/ build folder was bundled into the desktop exe" }
+          if (Test-Path (Join-Path $internal "web")) { throw "The web/ build folder was bundled into the desktop exe" }
 
           $dlls = Get-ChildItem -Path $bundle -Recurse -Include *.dll | Select-Object -ExpandProperty Name
           if (-not ($dlls | Where-Object { $_ -match "SDL2" })) {
@@ -77,6 +83,11 @@ jobs:
             if ($windowedProc.ExitCode -ne 0) {
               throw "Windowed --simulate failed with exit code $($windowedProc.ExitCode)"
             }
+
+            $env:CHARTER_SMOKE_FRAMES = "1"
+            & ".\CharterAndCinders-console.exe" --minigames
+            if ($LASTEXITCODE -ne 0) { throw "Minigames smoke failed with exit code $LASTEXITCODE" }
+            Remove-Item Env:CHARTER_SMOKE_FRAMES
           }
           finally {
             Pop-Location
@@ -90,6 +101,9 @@ jobs:
           $console = Join-Path $bundle "CharterAndCinders-console.exe"
           if (Test-Path $console) { Remove-Item $console }
           Copy-Item "packaging\windows-README.txt" (Join-Path $bundle "README.txt")
+          if (Test-Path "assets") {
+            Copy-Item -Recurse "assets" (Join-Path $bundle "assets")
+          }
           if (Test-Path "CharterAndCinders-windows.zip") { Remove-Item "CharterAndCinders-windows.zip" }
           Compress-Archive -Path $bundle -DestinationPath "CharterAndCinders-windows.zip"
 
