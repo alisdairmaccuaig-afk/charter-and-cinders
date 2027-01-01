@@ -65,8 +65,37 @@ def settlement_for_world_tile(settlements, x, y, zoom, region=None, rx=0, ry=0):
     return settlement_at(settlements, x, y)
 
 
-def panel_lines(sim, zoom, tile_x, tile_y, region=None, settlement=None):
-    """Lines of text for the info panel."""
+def wrap_text(text, max_width, measure):
+    """Break a line so each piece fits in max_width.
+
+    `measure` returns the drawn width of a string. A single long word stays
+    on its own line rather than being cut in the middle.
+    """
+    text = "" if text is None else str(text)
+    if not text:
+        return [""]
+    if measure(text) <= max_width:
+        return [text]
+    lines = []
+    current = ""
+    for word in text.split():
+        trial = word if not current else current + " " + word
+        if not current or measure(trial) <= max_width:
+            current = trial
+        else:
+            lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    return lines or [text]
+
+
+def panel_lines(sim, zoom, tile_x, tile_y, region=None, settlement=None, groups_expanded=True):
+    """Lines of text for the info panel.
+
+    A selected settlement leads with its name, tier and population. Food and
+    groups come next, and the tile notes sit below that.
+    """
     world = sim.world
     if zoom == "region" and region is not None:
         info = region_tile_info(world, region, tile_x, tile_y)
@@ -78,15 +107,37 @@ def panel_lines(sim, zoom, tile_x, tile_y, region=None, settlement=None):
         title = "World view"
         world_x, world_y = tile_x, tile_y
 
-    lines = [
+    if settlement is None:
+        settlement = settlement_for_world_tile(
+            sim.settlements, tile_x, tile_y, zoom, region, tile_x, tile_y
+        )
+
+    lines = []
+    if settlement is not None:
+        tier = TIER_BY_ID[settlement.tier]
+        lines.extend([
+            f"{tier['symbol']} {settlement.name}",
+            f"{settlement.tier_name}",
+            f"Population: {int(round(settlement.population)):,}",
+            _food_line(settlement),
+        ])
+        trade = _trade_line(settlement)
+        if trade:
+            lines.append(trade)
+        groups = top_groups(settlement)
+        lines.append("Top groups:" if groups_expanded else f"Top groups: {len(groups)}")
+        if groups_expanded:
+            for name, size in groups:
+                lines.append(f"  {name}: {size:,}")
+
+    lines.extend([
         "Charter & Cinders",
         title,
         f"Seed: {world.seed}",
         f"Date: {sim.date_text}",
-        "",
         f"Tile: {info['x']}, {info['y']}",
         f"Terrain: {info['terrain']}",
-    ]
+    ])
     if info.get("river"):
         lines.append("River runs through here")
     if info.get("continent"):
@@ -100,25 +151,4 @@ def panel_lines(sim, zoom, tile_x, tile_y, region=None, settlement=None):
     if zoom == "world":
         region_x, region_y = region_of_world_tile(world_x, world_y)
         lines.append(f"Region here: ({region_x}, {region_y})")
-
-    if settlement is None:
-        settlement = settlement_for_world_tile(
-            sim.settlements, tile_x, tile_y, zoom, region, tile_x, tile_y
-        )
-
-    if settlement is not None:
-        tier = TIER_BY_ID[settlement.tier]
-        lines.extend([
-            "",
-            f"{tier['symbol']} {settlement.name}",
-            f"{settlement.tier_name}",
-            f"Population: {int(round(settlement.population)):,}",
-            _food_line(settlement),
-        ])
-        trade = _trade_line(settlement)
-        if trade:
-            lines.append(trade)
-        lines.append("Top groups:")
-        for name, size in top_groups(settlement):
-            lines.append(f"  {name}: {size:,}")
     return lines

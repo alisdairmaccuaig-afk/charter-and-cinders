@@ -116,10 +116,11 @@ loads numpy 2.0.2).
 The first screen is **Tap to start**, because browsers only allow sound after a
 tap or click.
 
-- Title picture: `assets/images/title.jpg`. In landscape the whole 16:9 picture
-  is shown. In portrait it is cropped to the centre. The painted menu is not
-  tappable. Real buttons, **Tap to start** and **New world**, sit on a dimmed
-  band. If the picture is missing, a plain title is used.
+- Title picture: `assets/images/title.jpg`. The whole 16:9 picture is fitted
+  on screen in both portrait and landscape, with dark bars if the screen is a
+  different shape. The painted menu is not tappable. Real buttons, **Tap to
+  start** and **New world**, sit over the picture. If the picture is missing,
+  a plain title is used.
 - Title theme: `assets/audio/title.ogg`. It loops after the start tap. If the
   file is missing, the game stays silent. Credits are in `assets/audio/CREDITS.md`.
 - **Sound** / **Muted** in the game turns the theme off or on.

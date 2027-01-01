@@ -188,7 +188,7 @@ function show_infobox() {
     <meta name="twitter:card" content="summary_large_image">
     <meta charset="UTF-8">
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes"/>
 
@@ -196,6 +196,12 @@ function show_infobox() {
     <link rel="icon" type="image/png" href="favicon.png" sizes="16x16">
 
     <style>
+        :root {
+            --sat: env(safe-area-inset-top, 0px);
+            --sar: env(safe-area-inset-right, 0px);
+            --sab: env(safe-area-inset-bottom, 0px);
+            --sal: env(safe-area-inset-left, 0px);
+        }
         #status {
             display: inline-block;
             vertical-align: top;
@@ -398,6 +404,20 @@ frameborder="1"
         // this queue instead.
         const canvas = document.getElementById("canvas")
         window.ccTouchQueue = []
+        window.ccSafeInsets = () => {
+            const probe = document.createElement("div")
+            probe.style.cssText = "position:fixed;visibility:hidden;padding:var(--sat) var(--sar) var(--sab) var(--sal)"
+            document.body.appendChild(probe)
+            const style = getComputedStyle(probe)
+            const insets = {
+                top: parseFloat(style.paddingTop) || 0,
+                right: parseFloat(style.paddingRight) || 0,
+                bottom: parseFloat(style.paddingBottom) || 0,
+                left: parseFloat(style.paddingLeft) || 0,
+            }
+            probe.remove()
+            return insets
+        }
         const pushTouches = (kind, event) => {
             const rect = canvas.getBoundingClientRect()
             const scaleX = rect.width ? canvas.width / rect.width : 1

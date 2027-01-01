@@ -18,15 +18,17 @@ from charter_and_cinders.web_assets import find_title_audio, find_title_image
 from charter_and_cinders.web_camera import (
     TAP_SLOP_CSS_PX,
     clamp,
+    clamp_camera,
+    cluster_badges,
     css_to_framebuffer,
     fit_tile_size,
     is_tap,
     pan_camera,
+    panel_scroll_by,
     pinch_distance,
     pinch_tile_size,
     screen_to_tile,
     settlement_badge_radius,
-    settlement_hit_radius,
     tile_centre,
     touch_target_px,
     zoom_at,
@@ -90,7 +92,7 @@ def _badge_sprite(tier, radius):
     pygame.draw.circle(sprite, (12, 10, 8), (centre, centre), radius + 3)
     pygame.draw.circle(sprite, background, (centre, centre), radius)
     pygame.draw.circle(sprite, colour, (centre, centre), radius, 3)
-    glyph = _glyph(tier["symbol"], colour, max(14, radius))
+    glyph = _glyph(tier["symbol"], colour, max(16, int(radius * 0.85)))
     sprite.blit(glyph, glyph.get_rect(center=(centre, centre)))
     _BADGE_CACHE[key] = sprite
     return sprite
@@ -202,7 +204,13 @@ class WebGame:
         self.pinch_start_tile = None
         self.last_touch_ms = 0
         self.busy = False
-        self.panel_scroll = 0
+        self.panel_scroll = 0.0
+        self.panel_content_h = 0
+        self.panel_view_h = 0
+        self.groups_expanded = False
+        self.legend_open = False
+        self.chooser = None
+        self.groups_hit = None
         self.confirm_new_world = False
         self.scaled_key = None
         self.scaled_surface = None
@@ -259,18 +267,23 @@ class WebGame:
             height = int(platform.window.innerHeight)
             if width < 2 or height < 2:
                 return
+            # Draw at the phone's pixel ratio, capped so the map stays affordable.
+            ratio = float(getattr(platform.window, "devicePixelRatio", 1) or 1)
+            ratio = max(1.0, min(3.0, ratio))
+            pixel_w = max(2, int(round(width * ratio)))
+            pixel_h = max(2, int(round(height * ratio)))
             # Stop pygbag resizing the canvas back to its default shape.
             platform.window.python.config.user_canvas_managed = 1
             canvas = platform.window.canvas
-            canvas.width = width
-            canvas.height = height
+            canvas.width = pixel_w
+            canvas.height = pixel_h
             canvas.style.width = f"{width}px"
             canvas.style.height = f"{height}px"
             canvas.style.left = "0px"
             canvas.style.top = "0px"
             canvas.style.margin = "0"
-            if self.screen is None or self.screen.get_size() != (width, height):
-                self.screen = pygame.display.set_mode((width, height), pygame.RESIZABLE)
+            if self.screen is None or self.screen.get_size() != (pixel_w, pixel_h):
+                self.screen = pygame.display.set_mode((pixel_w, pixel_h), pygame.RESIZABLE)
         except Exception:
             return
 
@@ -288,13 +301,33 @@ class WebGame:
                 return float(width), float(height)
         return float(width), float(height)
 
+    def _safe_insets(self):
+        """Phone safe-area insets, converted into framebuffer pixels."""
+        if sys.platform != "emscripten" or self.screen is None:
+            return (0, 0, 0, 0)
+        try:
+            import platform
+            raw = platform.window.ccSafeInsets()
+            css_w, css_h = self._css_size()
+            width, height = self.screen.get_size()
+            scale_x = width / css_w if css_w else 1.0
+            scale_y = height / css_h if css_h else 1.0
+            return (
+                int(float(raw.top) * scale_y),
+                int(float(raw.right) * scale_x),
+                int(float(raw.bottom) * scale_y),
+                int(float(raw.left) * scale_x),
+            )
+        except Exception:
+            return (0, 0, 0, 0)
+
     def _refresh_metrics(self):
         width, height = self.screen.get_size()
         css_w, css_h = self._css_size()
         self.css_scale_x = width / css_w if css_w else 1.0
         self.css_scale_y = height / css_h if css_h else 1.0
         self.touch_px = touch_target_px(width, css_w)
-        self.layout = choose_layout(width, height, self.touch_px)
+        self.layout = choose_layout(width, height, self.touch_px, self._safe_insets())
         self.window_size = (width, height)
         self._rebuild_buttons()
 
@@ -311,10 +344,34 @@ class WebGame:
             return self.region.terrain.shape[1], self.region.terrain.shape[0]
         return self.sim.world.width, self.sim.world.height
 
+    def _ui_scale(self):
+        """Framebuffer pixels per CSS pixel. The canvas is drawn at this scale."""
+        if self.screen is None:
+            return 1.0
+        css_w, _css_h = self._css_size()
+        width = self.screen.get_width()
+        if css_w <= 0:
+            return 1.0
+        return max(1.0, width / css_w)
+
+    def _px(self, css_px):
+        """Turn a CSS pixel length into framebuffer pixels."""
+        return css_px * self._ui_scale()
+
+    def _font_px(self, size):
+        return _font(max(12, int(round(size * self._ui_scale()))))
+
+    def _badge_radius(self):
+        scale = self._ui_scale()
+        css_touch = self.touch_px / scale if scale else self.touch_px
+        css_tile = self.tile_size / scale if scale else self.tile_size
+        return settlement_badge_radius(css_tile, css_touch) * scale
+
     def _zoom_limits(self):
+        scale = self._ui_scale()
         if self.zoom == "region":
-            return REGION_ZOOM_MIN, REGION_ZOOM_MAX
-        return WORLD_ZOOM_MIN, WORLD_ZOOM_MAX
+            return REGION_ZOOM_MIN * scale, REGION_ZOOM_MAX * scale
+        return WORLD_ZOOM_MIN * scale, WORLD_ZOOM_MAX * scale
 
     def _fit_map(self):
         map_rect = self.layout["map"]
@@ -323,7 +380,7 @@ class WebGame:
         fitted = fit_tile_size(map_rect[2], map_rect[3], map_w, map_h, low, high)
         # Start close enough that the world map is readable. The player can zoom out.
         if self.zoom == "world":
-            self.tile_size = clamp(max(fitted, 8.0), low, high)
+            self.tile_size = clamp(max(fitted, 8.0 * self._ui_scale()), low, high)
         else:
             self.tile_size = fitted
         self.cam_x, self.cam_y = pan_camera(
@@ -365,7 +422,7 @@ class WebGame:
         """Import numpy and the simulation only when a world is about to be built."""
         global Simulation, generate_region, region_of_world_tile
         global TIER_BY_ID, panel_lines, region_settlement_tiles
-        global settlement_for_world_tile, world_settlement_tiles
+        global settlement_for_world_tile, world_settlement_tiles, wrap_text
 
         self.loading_text = "Loading world tools..."
         self.loading_step = "Loading world tools"
@@ -396,6 +453,7 @@ class WebGame:
         from charter_and_cinders.settlements import TIER_BY_ID
         from charter_and_cinders.simulation import Simulation
         panel_lines = web_info.panel_lines
+        wrap_text = web_info.wrap_text
         region_settlement_tiles = web_info.region_settlement_tiles
         settlement_for_world_tile = web_info.settlement_for_world_tile
         world_settlement_tiles = web_info.world_settlement_tiles
@@ -430,7 +488,7 @@ class WebGame:
         self.tile_y = self.sim.world.height // 2
         self.selected = None
         self.panel_scroll = 0
-        self.message = f"Seed {self.seed}"
+        self.message = ""
         self.phase = "play"
         self.busy = False
         self._refresh_metrics()
@@ -527,40 +585,49 @@ class WebGame:
         map_w, map_h = self._map_size()
         if self.zoom == "world":
             positions = world_settlement_tiles(self.sim.settlements)
-            settlements = self.sim.settlements
         else:
             positions = region_settlement_tiles(self.sim.settlements, self.region)
-            settlements = [s for s in self.sim.settlements if s.id in positions]
 
-        hit = settlement_hit_radius(self.tile_size, self.touch_px)
-        # Use the drawn badge centres, which may be nudged apart when crowded.
-        if not self.badge_offsets:
-            self._badge_centres()
-        snapped = None
-        best = hit
-        for settlement in settlements:
-            centre = self.badge_offsets.get(settlement.id)
-            if centre is None:
-                continue
-            dist = ((point[0] - centre[0]) ** 2 + (point[1] - centre[1]) ** 2) ** 0.5
-            if dist <= hit and (snapped is None or dist < best):
-                snapped = settlement
-                best = dist
-        if snapped is not None:
-            tile = positions[snapped.id]
-            self.tile_x, self.tile_y = tile
-            self.selected = snapped
-            self.message = snapped.name
-            return
+        hit = max(self._badge_radius(), self.touch_px / 2.0)
+        clusters, _radius = self._badge_centres()
+        nearby = []
+        for cluster, cx, cy in clusters:
+            dist = ((point[0] - cx) ** 2 + (point[1] - cy) ** 2) ** 0.5
+            if dist <= hit:
+                nearby.append((dist, cluster))
+        nearby.sort(key=lambda item: item[0])
+        if nearby:
+            cluster = nearby[0][1]
+            if len(cluster["keys"]) > 1:
+                self._open_cluster(cluster)
+                return
+            # A tap that lands on more than one badge opens a chooser.
+            if len(nearby) > 1 and nearby[1][0] <= hit:
+                choices = []
+                for _dist, other in nearby:
+                    choices.extend(other["keys"])
+                self.chooser = choices
+                return
+            snapped = self._settlement_by_id.get(cluster["keys"][0])
+            if snapped is not None:
+                tile = positions[snapped.id]
+                self.tile_x, self.tile_y = tile
+                self.selected = snapped
+                self.panel_scroll = 0.0
+                self.message = snapped.name
+                return
 
         tile = screen_to_tile(point[0], point[1], self.cam_x, self.cam_y, self.tile_size, map_w, map_h)
         if tile is None:
             return
         self.tile_x, self.tile_y = tile
+        previous = None if self.selected is None else self.selected.id
         self.selected = settlement_for_world_tile(
             self.sim.settlements, self.tile_x, self.tile_y, self.zoom, self.region,
             self.tile_x, self.tile_y,
         )
+        if (None if self.selected is None else self.selected.id) != previous:
+            self.panel_scroll = 0.0
         self.message = ""
 
     # -- drawing ------------------------------------------------------------
@@ -574,8 +641,9 @@ class WebGame:
         return (
             self.phase, self.loading_text, self.zoom, round(self.tile_size, 3),
             int(self.cam_x), int(self.cam_y), self.tile_x, self.tile_y,
-            selected, self.message, self.panel_scroll, muted, date, size,
-            self.confirm_new_world,
+            selected, self.message, round(self.panel_scroll, 1), muted, date, size,
+            self.confirm_new_world, self.legend_open, self.groups_expanded,
+            None if self.chooser is None else tuple(self.chooser),
         )
 
     def draw(self):
@@ -607,10 +675,13 @@ class WebGame:
         shade = pygame.Surface((cover[2], cover[3]), pygame.SRCALPHA)
         shade.fill((8, 6, 6, 150))
         self.screen.blit(shade, (cover[0], cover[1]))
-        band_h = int(max(self.touch_px * 2.6, height * 0.22))
-        band = pygame.Surface((width, band_h), pygame.SRCALPHA)
-        band.fill((8, 6, 6, 170))
-        self.screen.blit(band, (0, height - band_h))
+        # Landscape still dims a band behind the buttons. Portrait leaves the
+        # fitted picture clear, apart from the painted menu cover above.
+        if width > height:
+            band_h = int(max(self.touch_px * 2.6, height * 0.22))
+            band = pygame.Surface((width, band_h), pygame.SRCALPHA)
+            band.fill((8, 6, 6, 170))
+            self.screen.blit(band, (0, height - band_h))
 
         self.title_button_list = title_buttons(width, height, self.touch_px)
         font = _font(max(18, int(self.touch_px * 0.38)))
@@ -667,7 +738,10 @@ class WebGame:
         self._draw_map()
         self._draw_panel()
         self._draw_bar()
-        self._draw_mute()
+        if self.legend_open:
+            self._draw_legend()
+        if self.chooser:
+            self._draw_chooser()
 
     def _draw_map(self):
         mx, my, mw, mh = self.layout["map"]
@@ -704,113 +778,150 @@ class WebGame:
         return world_settlement_tiles(self.sim.settlements)
 
     def _badge_centres(self):
-        """Screen centres for visible settlements, nudged apart when badges overlap."""
+        """Cluster overlapping badges. The selected settlement stays on its own."""
+        selected_id = None if self.selected is None else self.selected.id
         key = (
             self.zoom,
             round(self.tile_size, 2),
             id(self.sim),
             id(self.region),
+            selected_id,
+            round(self._ui_scale(), 2),
         )
         if self.badge_cache_key == key and self.badge_cache is not None:
-            centres, radius = self.badge_cache
-            shifted = [
-                [settlement, cx - self.cam_x, cy - self.cam_y]
-                for settlement, cx, cy in centres
-            ]
-            self.badge_offsets = {
-                item[0].id: (item[1], item[2]) for item in shifted
-            }
-            return shifted, radius
-        positions = self._settlement_positions()
-        radius = settlement_badge_radius(self.tile_size, self.touch_px)
-        centres = []
-        for settlement in self.sim.settlements:
-            tile = positions.get(settlement.id)
-            if tile is None:
-                continue
-            # Store badge centres in map pixels. Camera movement only shifts them.
-            cx, cy = tile_centre(tile[0], tile[1], 0, 0, self.tile_size)
-            centres.append([settlement, cx, cy])
-        # Push overlapping badges apart so each centre stays easy to tap.
-        min_gap = radius * 2 + 2
-        for _ in range(3):
-            for i in range(len(centres)):
-                for j in range(i + 1, len(centres)):
-                    dx = centres[j][1] - centres[i][1]
-                    dy = centres[j][2] - centres[i][2]
-                    dist = (dx * dx + dy * dy) ** 0.5
-                    if dist >= min_gap or dist == 0:
-                        if dist == 0:
-                            centres[j][1] += min_gap / 2
-                        continue
-                    push = (min_gap - dist) / 2
-                    ux, uy = dx / dist, dy / dist
-                    centres[i][1] -= ux * push
-                    centres[i][2] -= uy * push
-                    centres[j][1] += ux * push
-                    centres[j][2] += uy * push
-        self.badge_cache_key = key
-        self.badge_cache = (centres, radius)
-        shifted = [
-            [settlement, cx - self.cam_x, cy - self.cam_y]
-            for settlement, cx, cy in centres
-        ]
-        self.badge_offsets = {
-            item[0].id: (item[1], item[2]) for item in shifted
-        }
+            clusters, radius = self.badge_cache
+        else:
+            positions = self._settlement_positions()
+            radius = self._badge_radius()
+            points = []
+            self._settlement_by_id = {}
+            for settlement in self.sim.settlements:
+                tile = positions.get(settlement.id)
+                if tile is None:
+                    continue
+                cx, cy = tile_centre(tile[0], tile[1], 0, 0, self.tile_size)
+                points.append((settlement.id, cx, cy))
+                self._settlement_by_id[settlement.id] = settlement
+            clusters = cluster_badges(points, radius + self._px(3), selected_id)
+            self.badge_cache_key = key
+            self.badge_cache = (clusters, radius)
+        shifted = []
+        self.badge_offsets = {}
+        for cluster in clusters:
+            cx = cluster["x"] - self.cam_x
+            cy = cluster["y"] - self.cam_y
+            shifted.append((cluster, cx, cy))
+            if len(cluster["keys"]) == 1:
+                self.badge_offsets[cluster["keys"][0]] = (cx, cy)
         return shifted, radius
 
     def _draw_settlements(self, view):
-        centres, radius = self._badge_centres()
+        clusters, radius = self._badge_centres()
         vw, vh = view.get_size()
-        for settlement, cx, cy in centres:
+        name_font = self._font_px(14)
+        for cluster, cx, cy in clusters:
             if cx < -radius or cy < -radius or cx > vw + radius or cy > vh + radius:
                 continue
-            sprite = _badge_sprite(TIER_BY_ID[settlement.tier], radius)
-            view.blit(sprite, sprite.get_rect(center=(int(cx), int(cy))))
+            if len(cluster["keys"]) == 1:
+                settlement = self._settlement_by_id[cluster["keys"][0]]
+                sprite = _badge_sprite(TIER_BY_ID[settlement.tier], radius)
+                view.blit(sprite, sprite.get_rect(center=(int(cx), int(cy))))
+                if self.zoom == "region":
+                    label = name_font.render(settlement.name, True, PARCHMENT)
+                    plate = pygame.Surface((label.get_width() + 8, label.get_height() + 4))
+                    plate.fill((12, 10, 8))
+                    plate.blit(label, (4, 2))
+                    view.blit(plate, plate.get_rect(midtop=(int(cx), int(cy + radius + 4))))
+            else:
+                self._draw_count_badge(view, cx, cy, radius, len(cluster["keys"]))
+
+    def _draw_count_badge(self, view, cx, cy, radius, count):
+        """A counted badge for settlements that overlap when zoomed out."""
+        radius = int(radius)
+        pygame.draw.circle(view, (12, 10, 8), (int(cx), int(cy)), radius + 3)
+        pygame.draw.circle(view, (30, 25, 20), (int(cx), int(cy)), radius)
+        pygame.draw.circle(view, GOLD, (int(cx), int(cy)), radius, 3)
+        glyph = _glyph(str(count), GOLD, 16)
+        view.blit(glyph, glyph.get_rect(center=(int(cx), int(cy))))
 
     def _draw_selection(self, view):
-        cx, cy = tile_centre(self.tile_x, self.tile_y, self.cam_x, self.cam_y, self.tile_size)
-        size = max(self.tile_size, self.touch_px * 0.45)
-        rect = pygame.Rect(0, 0, int(size), int(size))
-        rect.center = (int(cx), int(cy))
-        pygame.draw.rect(view, SELECT, rect, 2)
+        selected_id = None if self.selected is None else self.selected.id
+        centre = self.badge_offsets.get(selected_id) if selected_id is not None else None
+        if centre is None:
+            cx, cy = tile_centre(self.tile_x, self.tile_y, self.cam_x, self.cam_y, self.tile_size)
+        else:
+            cx, cy = centre
+        radius = self._badge_radius()
+        # Two rings, each at least 3 CSS px outside the badge plate.
+        outer = int(radius + self._px(3) + self._px(3))
+        pygame.draw.circle(view, SELECT, (int(cx), int(cy)), outer, 2)
+        pygame.draw.circle(view, SELECT, (int(cx), int(cy)), outer + 3, 2)
 
     def _draw_panel(self):
         px, py, pw, ph = self.layout["panel"]
         key = (
-            pw, ph, self.zoom, self.tile_x, self.tile_y, self.panel_scroll,
+            pw, ph, self.zoom, self.tile_x, self.tile_y, round(self.panel_scroll, 1),
             self.message, None if self.selected is None else self.selected.id,
             None if self.sim is None else self.sim.date_text,
             None if self.sim is None else int(self.sim.months_passed),
+            self.groups_expanded,
         )
         if self.panel_key != key or self.panel_surface is None:
             panel = pygame.Surface((pw, ph))
             panel.fill(PANEL)
-            font = _font(max(14, min(18, int(ph / 16))))
+            font = self._font_px(16)
+            pad = int(self._px(10))
+            text_w = max(40, pw - pad * 2 - int(self._px(8)))
             lines = panel_lines(
-                self.sim, self.zoom, self.tile_x, self.tile_y, self.region, self.selected
+                self.sim, self.zoom, self.tile_x, self.tile_y, self.region, self.selected,
+                groups_expanded=self.groups_expanded,
             )
+            wrapped = []
+            for line in lines:
+                wrapped.extend(wrap_text(line, text_w, lambda value: font.size(value)[0]))
+            line_h = font.get_height() + 2
+            # Leave room for the Legend and sound buttons, and for the scroll hint.
+            header_h = int(self.touch_px) + int(self._px(8))
+            banner_h = int(self._px(28)) if self.message else 0
+            footer_h = int(self._px(24))
+            view_top = header_h + banner_h
+            view_h = max(line_h, ph - view_top - footer_h)
+            content_h = len(wrapped) * line_h
+            self.panel_content_h = content_h
+            self.panel_view_h = view_h
+            self.panel_scroll = panel_scroll_by(self.panel_scroll, 0, content_h, view_h)
             if self.message:
-                lines.append(self.message)
-            lines = [line for line in lines if line]
-            line_h = font.get_height() + 1
-            room = max(1, (ph - 12) // line_h)
-            max_scroll = max(0, len(lines) - room)
-            self.panel_scroll = int(clamp(self.panel_scroll, 0, max_scroll))
-            visible = lines[self.panel_scroll:self.panel_scroll + room]
-            y = 6
-            for line in visible:
-                colour = GOLD if line in ("Charter & Cinders", "Top groups:") else PARCHMENT
-                text = font.render(line[: max(8, pw // 9)], True, colour)
-                panel.blit(text, (10, y))
+                banner = pygame.Rect(0, header_h, pw, banner_h)
+                pygame.draw.rect(panel, (72, 36, 24), banner)
+                note = font.render(wrap_text(self.message, text_w, lambda value: font.size(value)[0])[0], True, GOLD)
+                panel.blit(note, (pad, header_h + 4))
+            clip = pygame.Rect(0, view_top, pw, view_h)
+            panel.set_clip(clip)
+            y = view_top - int(self.panel_scroll)
+            self.groups_hit = None
+            for line in wrapped:
+                colour = GOLD if line.startswith("Top groups:") or line == "Charter & Cinders" else PARCHMENT
+                text = font.render(line, True, colour)
+                panel.blit(text, (pad, y))
+                if line.startswith("Top groups:"):
+                    self.groups_hit = (px + pad, py + y, text.get_width(), line_h)
                 y += line_h
-            if max_scroll:
-                hint = _font(12).render("Drag to scroll", True, GOLD)
-                panel.blit(hint, (10, ph - 16))
+            panel.set_clip(None)
+            if content_h > view_h:
+                track_h = view_h
+                thumb_h = max(16, int(track_h * view_h / content_h))
+                travel = max(1, track_h - thumb_h)
+                thumb_y = view_top + int(travel * (self.panel_scroll / max(1, content_h - view_h)))
+                # Parchment on the dark panel is well above 3:1 contrast.
+                bar_w = max(4, int(self._px(4)))
+                pygame.draw.rect(panel, PARCHMENT, (pw - bar_w, thumb_y, bar_w, thumb_h))
+                hint = self._font_px(14).render("Drag to scroll", True, GOLD)
+                panel.blit(hint, (pad, ph - footer_h + 4))
             self.panel_surface = panel
             self.panel_key = key
         self.screen.blit(self.panel_surface, (px, py))
+        self._draw_panel_button(self.layout["legend"], "Legend")
+        self._draw_mute()
 
     def _draw_bar(self):
         bx, by, bw, bh = self.layout["bar"]
@@ -843,6 +954,69 @@ class WebGame:
             platform.window.ccFail(detail, step)
         except Exception as exc:
             print("start error overlay:", exc)
+
+    def _draw_panel_button(self, rect, label):
+        x, y, w, h = rect
+        pygame.draw.rect(self.screen, BUTTON, (x, y, w, h), border_radius=8)
+        pygame.draw.rect(self.screen, BUTTON_EDGE, (x, y, w, h), 2, border_radius=8)
+        font = self._font_px(14)
+        text = font.render(label, True, PARCHMENT)
+        if text.get_width() > w - 6:
+            text = self._font_px(12).render(label, True, PARCHMENT)
+        self.screen.blit(text, text.get_rect(center=(x + w // 2, y + h // 2)))
+
+    def _draw_legend(self):
+        width, height = self.screen.get_size()
+        box = pygame.Rect(16, 16, min(280, width - 32), min(220, height - 32))
+        pygame.draw.rect(self.screen, PANEL, box)
+        pygame.draw.rect(self.screen, BUTTON_EDGE, box, 2)
+        font = self._font_px(16)
+        y = box.y + 10
+        title = font.render("Legend", True, GOLD)
+        self.screen.blit(title, (box.x + 10, y))
+        y += 26
+        from charter_and_cinders.settlements import TIERS
+        for tier in TIERS:
+            sprite = _badge_sprite(tier, 16)
+            self.screen.blit(sprite, (box.x + 8, y))
+            label = font.render(tier["name"], True, tuple(tier["colour"]))
+            self.screen.blit(label, (box.x + 48, y + 6))
+            y += 36
+
+    def _draw_chooser(self):
+        width, height = self.screen.get_size()
+        box = pygame.Rect(16, height // 4, width - 32, min(height // 2, 48 * (len(self.chooser) + 1)))
+        pygame.draw.rect(self.screen, PANEL, box)
+        pygame.draw.rect(self.screen, BUTTON_EDGE, box, 2)
+        font = self._font_px(16)
+        y = box.y + 8
+        for settlement_id in self.chooser:
+            settlement = self._settlement_by_id.get(settlement_id)
+            if settlement is None:
+                continue
+            row = pygame.Rect(box.x + 8, y, box.w - 16, 44)
+            pygame.draw.rect(self.screen, BUTTON, row, border_radius=6)
+            label = font.render(settlement.name, True, PARCHMENT)
+            self.screen.blit(label, (row.x + 8, row.y + 10))
+            y += 48
+
+    def _open_cluster(self, cluster):
+        """Zoom in on a counted badge, or list its settlements at full zoom."""
+        _low, high = self._zoom_limits()
+        if self.tile_size < high - 0.1:
+            self.change_zoom(1.6, (cluster["x"] - self.cam_x, cluster["y"] - self.cam_y))
+            self._clamp_view()
+            return
+        self.chooser = list(cluster["keys"])
+
+    def _clamp_view(self):
+        if self.layout is None or self.sim is None:
+            return
+        map_w, map_h = self._map_size()
+        view = self.layout["map"]
+        self.cam_x, self.cam_y = clamp_camera(
+            self.cam_x, self.cam_y, view[2], view[3], map_w, map_h, self.tile_size
+        )
 
     def _draw_mute(self):
         x, y, w, h = self.layout["mute"]
@@ -907,14 +1081,52 @@ class WebGame:
             return
         if self.phase != "play":
             return
+        if self.chooser:
+            self._tap_chooser(x, y)
+            return
+        if self.legend_open:
+            self.legend_open = False
+            return
+        lx, ly, lw, lh = self.layout["legend"]
+        if lx <= x <= lx + lw and ly <= y <= ly + lh:
+            self.legend_open = True
+            return
         if self._mute_hit(x, y):
             self.audio.toggle_mute()
             return
+        if self.groups_hit is not None:
+            gx, gy, gw, gh = self.groups_hit
+            if gx <= x <= gx + gw and gy <= y <= gy + gh:
+                self.groups_expanded = not self.groups_expanded
+                self.panel_key = None
+                return
         label = hit_button(self.buttons, x, y)
         if label:
             await self._activate_button(label)
             return
         self.select_at(x, y)
+
+    def _tap_chooser(self, x, y):
+        width, height = self.screen.get_size()
+        box = pygame.Rect(16, height // 4, width - 32, min(height // 2, 48 * (len(self.chooser) + 1)))
+        row_y = box.y + 8
+        for settlement_id in list(self.chooser):
+            row = pygame.Rect(box.x + 8, row_y, box.w - 16, 44)
+            if row.collidepoint(x, y):
+                settlement = self._settlement_by_id.get(settlement_id)
+                self.chooser = None
+                if settlement is None:
+                    return
+                positions = self._settlement_positions()
+                tile = positions.get(settlement.id)
+                if tile is not None:
+                    self.tile_x, self.tile_y = tile
+                self.selected = settlement
+                self.panel_scroll = 0.0
+                self.message = settlement.name
+                return
+            row_y += 48
+        self.chooser = None
 
     def handle_keydown(self, event):
         """Keyboard controls for desktop browsers. Returns a seed if a new world is asked for."""
@@ -974,7 +1186,9 @@ class WebGame:
             return
         px, py, pw, ph = self.layout["panel"]
         if px <= x < px + pw and py <= y < py + ph:
-            self.panel_scroll += int((old[1] - y) / 16)
+            self.panel_scroll = panel_scroll_by(
+                self.panel_scroll, old[1] - y, self.panel_content_h, self.panel_view_h
+            )
             self.dragging = True
             return
         if len(self.pointers) >= 2 and self.pinch_start_distance:

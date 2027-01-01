@@ -3,49 +3,63 @@
 from charter_and_cinders.web_camera import MIN_TOUCH_CSS_PX
 
 
-def choose_layout(width, height, touch_px=MIN_TOUCH_CSS_PX):
+def choose_layout(width, height, touch_px=MIN_TOUCH_CSS_PX, insets=None):
     """Split the screen into a map, an info panel and a button bar.
 
     Portrait phones put the panel under the map. Landscape phones and desktop
     windows put the panel on the right. Buttons stay large enough to tap.
+    `insets` is (top, right, bottom, left) in the same pixels as the screen,
+    so the layout can sit inside a phone's safe area.
     """
     width = max(1, int(width))
     height = max(1, int(height))
     touch_px = max(float(touch_px), float(MIN_TOUCH_CSS_PX))
+    top, right, bottom, left = insets or (0, 0, 0, 0)
+    top, right, bottom, left = (max(0, int(v)) for v in (top, right, bottom, left))
     portrait = height >= width
+    # touch_px is already in screen pixels, so it carries the device pixel ratio.
+    scale = max(1.0, float(touch_px) / float(MIN_TOUCH_CSS_PX))
 
     button_h = int(max(touch_px, 48))
-    gap = 8
-    bar_h = button_h + gap * 2
+    gap = max(8, int(round(8 * scale)))
+    # Portrait keeps at least 8 px under the bottom button row.
+    bottom_pad = max(gap, 8) + bottom
     mute_size = int(max(touch_px, 48))
+    inner_w = max(80, width - left - right)
 
     if portrait:
         # Two rows of buttons keep the labels readable on a narrow phone.
-        bar_h = button_h * 2 + gap * 3
-        panel_h = int(max(180, min(height * 0.34, 280)))
-        map_h = max(80, height - panel_h - bar_h)
+        bar_h = button_h * 2 + gap * 3 + bottom_pad
+        panel_h = int(max(180 * scale, min(height * 0.34, 280 * scale)))
+        map_h = max(80, height - top - panel_h - bar_h)
+        panel_y = top + map_h
         return {
             "portrait": True,
-            "map": (0, 0, width, map_h),
-            "panel": (0, map_h, width, panel_h),
-            "bar": (0, map_h + panel_h, width, bar_h),
-            "mute": (width - mute_size - gap, gap, mute_size, mute_size),
+            "map": (left, top, inner_w, map_h),
+            "panel": (left, panel_y, inner_w, panel_h),
+            "bar": (left, panel_y + panel_h, inner_w, bar_h),
+            # Sound and Legend sit on the panel, so they never cover a badge.
+            "mute": (left + inner_w - mute_size - gap, panel_y + gap, mute_size, mute_size),
+            "legend": (left + gap, panel_y + gap, max(mute_size, int(88 * scale)), mute_size),
             "button_h": button_h,
             "gap": gap,
+            "bottom_pad": bottom_pad,
         }
 
-    panel_w = int(max(220, min(width * 0.34, 360)))
-    map_w = max(80, width - panel_w)
-    map_h = max(80, height - bar_h)
+    bar_h = button_h + gap * 2 + bottom
+    panel_w = int(max(220 * scale, min(inner_w * 0.34, 360 * scale)))
+    map_w = max(80, inner_w - panel_w)
+    map_h = max(80, height - top - bar_h)
     return {
         "portrait": False,
-        "map": (0, 0, map_w, map_h),
-        "panel": (map_w, 0, panel_w, map_h),
-        "bar": (0, map_h, width, bar_h),
-        # Keep mute on the map, not over the side panel.
-        "mute": (map_w - mute_size - gap, gap, mute_size, mute_size),
+        "map": (left, top, map_w, map_h),
+        "panel": (left + map_w, top, panel_w, map_h),
+        "bar": (left, top + map_h, inner_w, bar_h),
+        "mute": (left + map_w + panel_w - mute_size - gap, top + gap, mute_size, mute_size),
+        "legend": (left + map_w + gap, top + gap, max(mute_size, int(88 * scale)), mute_size),
         "button_h": button_h,
         "gap": gap,
+        "bottom_pad": bottom,
     }
 
 
@@ -90,7 +104,9 @@ def play_buttons(layout, zoom, touch_px):
 
     x, y, w, h = layout["bar"]
     gap = layout["gap"]
-    row_h = (h - gap) // 2
+    pad = int(layout.get("bottom_pad", gap))
+    usable = max(gap, h - pad)
+    row_h = (usable - gap) // 2
     top = button_row((x, y, w, row_h), labels[:3], touch_px, gap)
     bottom = button_row((x, y + row_h + gap, w, row_h), labels[3:], touch_px, gap)
     return top + bottom
@@ -152,6 +168,6 @@ def painted_menu_cover(width, height):
     width = max(1, int(width))
     height = max(1, int(height))
     if height >= width:
-        # Portrait crops the sides, so less of the painted menu remains.
-        return (0, int(height * 0.62), int(width * 0.55), int(height * 0.38))
+        # Portrait fits the whole picture, so the painted menu stays in the lower left.
+        return (0, int(height * 0.62), int(width * 0.55), int(height * 0.28))
     return (0, int(height * 0.58), int(width * 0.42), int(height * 0.42))

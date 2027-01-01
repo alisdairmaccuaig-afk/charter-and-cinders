@@ -8,10 +8,12 @@ from charter_and_cinders.simulation import Simulation
 from charter_and_cinders.web_assets import find_title_audio, find_title_image
 from charter_and_cinders.web_camera import (
     clamp_camera,
+    cluster_badges,
     fit_tile_size,
     is_tap,
     nearest_settlement,
     pan_camera,
+    panel_scroll_by,
     pinch_tile_size,
     screen_to_tile,
     settlement_hit_radius,
@@ -19,7 +21,12 @@ from charter_and_cinders.web_camera import (
     touch_target_px,
     zoom_at,
 )
-from charter_and_cinders.web_info import panel_lines, top_groups, world_settlement_tiles
+from charter_and_cinders.web_info import (
+    panel_lines,
+    top_groups,
+    world_settlement_tiles,
+    wrap_text,
+)
 from charter_and_cinders.web_layout import (
     choose_layout,
     hit_button,
@@ -97,10 +104,18 @@ def test_portrait_and_landscape_layouts():
             assert button["rect"][2] >= 40
             assert button["rect"][3] >= 40
         mute = layout["mute"]
+        legend = layout["legend"]
         assert mute[2] >= 48 and mute[3] >= 48
-        # Landscape mute stays on the map, left of the side panel.
-        if not layout["portrait"]:
-            assert mute[0] + mute[2] <= layout["map"][2]
+        assert legend[2] >= 48 and legend[3] >= 48
+        # Sound and Legend sit on the panel, so they do not cover map badges.
+        panel = layout["panel"]
+        assert mute[0] >= panel[0] and mute[1] >= panel[1]
+        assert legend[0] >= panel[0] and legend[1] >= panel[1]
+        if layout["portrait"]:
+            bar = layout["bar"]
+            buttons = play_buttons(layout, "world", 48)
+            lowest = max(button["rect"][1] + button["rect"][3] for button in buttons)
+            assert bar[1] + bar[3] - lowest >= 8
 
 
 def test_title_image_landscape_shows_whole_picture():
@@ -199,6 +214,39 @@ def test_supplied_title_assets_are_found():
     image = find_title_image()
     assert audio is not None and audio.name == "title.ogg"
     assert image is not None and image.name == "title.jpg"
+
+
+def test_panel_scroll_follows_the_finger_and_stops_at_the_ends():
+    # A 5 px drag moves the panel by 5 px, including moves under 16 px.
+    assert panel_scroll_by(10, 5, 200, 80) == 15
+    assert panel_scroll_by(0, -12, 200, 80) == 0
+    assert panel_scroll_by(110, 40, 200, 80) == 120
+    # Content that already fits does not scroll.
+    assert panel_scroll_by(0, 30, 40, 80) == 0
+
+
+def test_overlapping_badges_cluster_and_keep_the_selection_alone():
+    points = [("a", 10, 10), ("b", 18, 12), ("c", 80, 80)]
+    clusters = cluster_badges(points, 16, keep_alone="a")
+    alone = [cluster for cluster in clusters if cluster["keys"] == ["a"]]
+    grouped = [cluster for cluster in clusters if "b" in cluster["keys"]]
+    far = [cluster for cluster in clusters if cluster["keys"] == ["c"]]
+    assert len(alone) == 1
+    assert grouped and grouped[0]["keys"] == ["b"]
+    assert len(far) == 1
+    close = cluster_badges([("a", 10, 10), ("b", 18, 12)], 16)
+    assert len(close) == 1
+    assert set(close[0]["keys"]) == {"a", "b"}
+
+
+def test_word_wrap_uses_measured_width():
+    def measure(text):
+        return len(text) * 10
+
+    assert wrap_text("short", 80, measure) == ["short"]
+    assert wrap_text("one two three", 70, measure) == ["one two", "three"]
+    # Padding is the caller's job: a 10 px inset means the wrap width is smaller.
+    assert wrap_text("abcdef", 40, measure) == ["abcdef"]
 
 
 def test_fit_tile_size_stays_in_range():

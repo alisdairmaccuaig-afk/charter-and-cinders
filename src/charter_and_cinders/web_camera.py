@@ -149,6 +149,61 @@ def settlement_hit_radius(tile_size, touch_px):
     return max(settlement_badge_radius(tile_size, touch_px), touch_px / 2.0)
 
 
+def cluster_badges(points, radius, keep_alone=None):
+    """Group badges whose drawn circles overlap.
+
+    `points` is a list of (key, x, y). `keep_alone` is left out of every
+    cluster so the selected settlement stays drawn on its own.
+    Each result is {"keys": [...], "x": centre x, "y": centre y}.
+    """
+    radius = float(radius)
+    gap = radius * 2.0
+    items = [point for point in points if point[0] != keep_alone]
+    parent = list(range(len(items)))
+
+    def find(index):
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    for i in range(len(items)):
+        for j in range(i + 1, len(items)):
+            dx = items[i][1] - items[j][1]
+            dy = items[i][2] - items[j][2]
+            if (dx * dx + dy * dy) ** 0.5 < gap:
+                parent[find(j)] = find(i)
+
+    groups = {}
+    for index, item in enumerate(items):
+        groups.setdefault(find(index), []).append(item)
+
+    clusters = []
+    for members in groups.values():
+        clusters.append({
+            "keys": [member[0] for member in members],
+            "x": sum(member[1] for member in members) / len(members),
+            "y": sum(member[2] for member in members) / len(members),
+        })
+    if keep_alone is not None:
+        for key, x, y in points:
+            if key == keep_alone:
+                clusters.append({"keys": [key], "x": x, "y": y})
+                break
+    return clusters
+
+
+def panel_scroll_by(offset, finger_delta, content_height, view_height):
+    """Move the panel with the finger and stop at both ends.
+
+    `finger_delta` is how far the finger moved up, in pixels. The panel
+    moves by that same distance.
+    """
+    limit = max(0.0, float(content_height) - float(view_height))
+    moved = float(offset) + float(finger_delta)
+    return max(0.0, min(limit, moved))
+
+
 def nearest_settlement(settlements, screen_x, screen_y, positions, cam_x, cam_y,
                        tile_size, hit_radius):
     """Return the settlement whose badge is closest to a tap, if it is near enough.
