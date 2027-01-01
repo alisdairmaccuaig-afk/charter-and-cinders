@@ -1,4 +1,4 @@
-<html lang="en-us"><script src="boot.js?v=579c40de8527"></script>
+<html lang="en-us"><script src="boot.js?v=79056bab4f23"></script>
 <script src="cdn/0.9.3/pythons.js" type=module id="site" data-python="python3.12" data-LINES=42 data-COLUMNS=132 data-os="vtx,snd,gui" async defer>#<!--
 
 print("""
@@ -406,7 +406,7 @@ frameborder="1"
         window.ccTouchQueue = []
         window.ccSafeInsets = () => {
             const probe = document.createElement("div")
-            probe.style.cssText = "position:fixed;visibility:hidden;padding:var(--sat) var(--sar) var(--sab) var(--sal)"
+            probe.style.cssText = "position:fixed;visibility:hidden;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)"
             document.body.appendChild(probe)
             const style = getComputedStyle(probe)
             const insets = {

@@ -1,5 +1,5 @@
 /* Cache the runtime and wheels. The page itself is always checked on the network. */
-const CACHE = "charter-cinders-5800e63024b1";
+const CACHE = "charter-cinders-0167645e451b";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());
@@ -28,9 +28,7 @@ function networkFirst(request) {
   return (
     wantsHtml(request) ||
     path.endsWith("/boot.js") ||
-    path.endsWith("/sw.js") ||
-    path.endsWith("/web.tar.gz") ||
-    path.endsWith("/web.apk")
+    path.endsWith("/sw.js")
   );
 }
 

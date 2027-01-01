@@ -28,9 +28,7 @@ function networkFirst(request) {
   return (
     wantsHtml(request) ||
     path.endsWith("/boot.js") ||
-    path.endsWith("/sw.js") ||
-    path.endsWith("/web.tar.gz") ||
-    path.endsWith("/web.apk")
+    path.endsWith("/sw.js")
   );
 }
 

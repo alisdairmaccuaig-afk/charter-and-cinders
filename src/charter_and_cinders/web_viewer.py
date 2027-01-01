@@ -339,6 +339,16 @@ class WebGame:
             self.buttons = []
             return
         self.buttons = play_buttons(self.layout, self.zoom, self.touch_px)
+        if sys.platform == "emscripten":
+            try:
+                import platform
+                platform.window.ccPlayButtons = [
+                    {"label": button["label"], "rect": list(button["rect"])}
+                    for button in self.buttons
+                ]
+                platform.window.ccSafe = list(self._safe_insets())
+            except Exception:
+                pass
 
     # -- world --------------------------------------------------------------
 
@@ -474,7 +484,11 @@ class WebGame:
             step = getattr(self, "loading_step", "Starting the world")
             detail = f"{type(exc).__name__}: {exc}"
             self.loading_text = "Could not start"
-            self.loading_detail = f"{step}: {detail}"
+            if "numpy" in detail or isinstance(exc, ModuleNotFoundError):
+                self.loading_text = "Couldn't download part of the game."
+                self.loading_detail = detail
+            else:
+                self.loading_detail = f"{step}: {detail}"
             print("start failed:", step, detail)
             self._show_start_error(step, detail)
         else:
@@ -706,14 +720,34 @@ class WebGame:
             band.fill((8, 6, 6, 170))
             self.screen.blit(band, (0, height - band_h))
 
-        self.title_button_list = title_buttons(width, height, self.touch_px)
         font = _font(max(18, int(self.touch_px * 0.38)))
+        self.title_button_list = title_buttons(
+            width, height, self.touch_px, self._safe_insets(),
+            measure=lambda value: font.size(value)[0],
+        )
         for button in self.title_button_list:
             x, y, w, h = button["rect"]
             pygame.draw.rect(self.screen, BUTTON, (x, y, w, h), border_radius=10)
             pygame.draw.rect(self.screen, BUTTON_EDGE, (x, y, w, h), 2, border_radius=10)
-            label = font.render(button["label"], True, PARCHMENT)
+            label_font = font
+            label = label_font.render(button["label"], True, PARCHMENT)
+            # Shrink the label until it fits, but keep the tap target large.
+            size = max(12, int(self.touch_px * 0.38))
+            while label.get_width() > w - int(self._px(12)) and size > 12:
+                size -= 1
+                label_font = _font(size)
+                label = label_font.render(button["label"], True, PARCHMENT)
             self.screen.blit(label, label.get_rect(center=(x + w // 2, y + h // 2)))
+        if sys.platform == "emscripten":
+            try:
+                import platform
+                platform.window.ccTitleButtons = [
+                    {"label": button["label"], "rect": list(button["rect"])}
+                    for button in self.title_button_list
+                ]
+                platform.window.ccSafe = list(self._safe_insets())
+            except Exception:
+                pass
 
     def _draw_title(self):
         width, height = self.screen.get_size()
@@ -1022,7 +1056,12 @@ class WebGame:
             return
         try:
             import platform
-            platform.window.ccFail(detail, step)
+            friendly = detail
+            technical = ""
+            if "numpy" in str(detail) or "ModuleNotFoundError" in str(detail):
+                friendly = "Couldn't download part of the game. Check your connection and tap Retry."
+                technical = str(detail)
+            platform.window.ccFail(friendly, step, technical)
         except Exception as exc:
             print("start error overlay:", exc)
 
@@ -1400,7 +1439,9 @@ class WebGame:
 
             # Keep the layout in step if the browser canvas changes size.
             self._fit_browser_canvas()
-            if self.screen.get_size() != self.window_size:
+            insets = self._safe_insets()
+            if self.screen.get_size() != self.window_size or insets != getattr(self, "safe_insets", None):
+                self.safe_insets = insets
                 self._refresh_metrics()
                 if self.phase == "play":
                     self._centre_on_tile(self.tile_x, self.tile_y)

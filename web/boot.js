@@ -1,5 +1,6 @@
 /* Boot overlay, local runtime redirect, staged progress and Retry. */
 (function () {
+  window.ccCacheName = "charter-cinders-0167645e451b";
   const STALL_MS = 30000;
   const IDLE_MS = 60000;
   const CDN_HOST = "https://pygame-web.github.io/cdn/";
@@ -27,9 +28,22 @@
     lastByte = Date.now();
     lastActivity = lastByte;
     const info = document.getElementById("cc-detail");
-    if (info && !failed && !window.ccReady) {
-      const mb = (bytesSeen / (1024 * 1024)).toFixed(1);
-      info.textContent = "Downloaded " + mb + " MB. Still loading.";
+    if (!failed && !window.ccReady) {
+      const stage = document.getElementById("cc-stage");
+      const bar = document.getElementById("cc-progress");
+      const info = document.getElementById("cc-detail");
+      if (stage && (!stage.textContent || stage.textContent.indexOf("Starting") === 0)) {
+        stage.textContent = "Downloading the game runtime";
+      }
+      if (bar) {
+        // About 23 MB of runtime arrives before the title, counted after gzip decoding.
+        const filled = Math.max(8, Math.min(95, Math.round((bytesSeen / 24000000) * 95)));
+        bar.value = filled;
+      }
+      if (info) {
+        const mb = (bytesSeen / (1024 * 1024)).toFixed(1);
+        info.textContent = "Downloaded " + mb + " MB. Still loading.";
+      }
     }
   }
 
@@ -78,13 +92,20 @@
     }
     inFlight += 1;
     noteActivity();
+    const url = typeof input === "string" ? input : (input && input.url) || "";
     return pending.then(function (response) {
       inFlight = Math.max(0, inFlight - 1);
       noteActivity();
+      if (response && !response.ok && isCritical(url)) {
+        window.ccFail("Could not download " + shortName(url) + " (" + response.status + ").", stageName);
+      }
       return watchBody(response);
     }, function (error) {
       inFlight = Math.max(0, inFlight - 1);
       noteActivity();
+      if (isCritical(url)) {
+        window.ccFail("Could not download " + shortName(url) + ".", stageName);
+      }
       throw error;
     });
   };
@@ -120,6 +141,7 @@
     '<p id="cc-stage">Starting…</p>' +
     '<progress id="cc-progress" max="100" value="4"></progress>' +
     '<p id="cc-detail">Loading the game.</p>' +
+    '<p id="cc-tech" hidden></p>' +
     '<button id="cc-retry" type="button" hidden>Retry</button>' +
     "</div>";
   const style = document.createElement("style");
@@ -129,6 +151,7 @@
     "#cc-boot .cc-card{width:min(420px,100%);text-align:center}" +
     "#cc-boot h1{color:#e8c460;font-size:28px;margin:0 0 16px}" +
     "#cc-boot progress{width:100%;height:16px}" +
+    "#cc-tech{font-size:12px;color:#c8b89a;margin-top:8px}" +
     "#cc-retry{margin-top:16px;min-height:48px;min-width:140px;font-size:18px;" +
     "background:#483020;color:#ece0c4;border:2px solid #e8c460;border-radius:10px}" +
     "#infobox{display:none !important}";
@@ -144,7 +167,17 @@
   else document.addEventListener("DOMContentLoaded", mount);
 
   let failed = false;
-  let stageName = "Starting";
+  let stageName = "Downloading the game runtime";
+
+  function isCritical(url) {
+    return /\.(wasm|data|whl|apk)(\?|$)/.test(url) || url.indexOf("web.tar.gz") !== -1 || url.indexOf("main.js") !== -1;
+  }
+
+  function shortName(url) {
+    const clean = String(url).split("?")[0];
+    const parts = clean.split("/");
+    return parts[parts.length - 1] || clean;
+  }
   const stages = { runtime: 15, python: 40, graphics: 70, title: 100 };
 
   window.ccSetStage = function (name, detail) {
@@ -166,7 +199,7 @@
     }
   };
 
-  window.ccFail = function (message, step) {
+  window.ccFail = function (message, step, technical) {
     failed = true;
     window.ccWorldStarting = false;
     mount();
@@ -174,10 +207,15 @@
     if (boot) boot.style.display = "flex";
     const stage = document.getElementById("cc-stage");
     const info = document.getElementById("cc-detail");
+    const tech = document.getElementById("cc-tech");
     const retry = document.getElementById("cc-retry");
     const failedStep = step || stageName || "Starting";
     if (stage) stage.textContent = "Could not start: " + failedStep;
     if (info) info.textContent = message || "A download failed or timed out.";
+    if (tech) {
+      tech.hidden = !technical;
+      tech.textContent = technical || "";
+    }
     if (retry) retry.hidden = false;
   };
 
@@ -202,10 +240,34 @@
       window.ccFail("The download stopped. Check the connection and retry.", stageName);
       return;
     }
+    // A finished download that failed is reported immediately. This idle limit
+    // is only for a step that stops moving after the bytes have arrived.
     if (inFlight === 0 && now - lastActivity > IDLE_MS) {
       window.ccFail("This step stopped making progress. Check the connection and retry.", stageName);
     }
   }, 1000);
+
+  function readInsets() {
+    const probe = document.createElement("div");
+    probe.style.cssText = "position:fixed;visibility:hidden;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)";
+    (document.body || document.documentElement).appendChild(probe);
+    const style = getComputedStyle(probe);
+    const insets = {
+      top: parseFloat(style.paddingTop) || 0,
+      right: parseFloat(style.paddingRight) || 0,
+      bottom: parseFloat(style.paddingBottom) || 0,
+      left: parseFloat(style.paddingLeft) || 0,
+    };
+    probe.remove();
+    window.ccInsets = insets;
+    return insets;
+  }
+  window.ccSafeInsets = function () {
+    return window.ccInsets || readInsets();
+  };
+  readInsets();
+  window.addEventListener("resize", readInsets);
+  window.addEventListener("orientationchange", readInsets);
 
   window.ccSetStage("runtime", "Downloading the game runtime");
 
@@ -216,14 +278,9 @@
       window.ccReloadedForUpdate = true;
       location.reload();
     });
-    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(function (registration) {
-      registration.update().catch(function () {});
-    }).catch(function () {});
-    fetch("sw.js?check=" + Date.now(), { cache: "no-store", credentials: "same-origin" }).then(function (response) {
-      return response.text();
-    }).then(function (text) {
-      const match = text.match(/charter-cinders-[A-Za-z0-9]+/);
-      const expected = match && match[0];
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).catch(function () {});
+    Promise.resolve().then(function () {
+      const expected = window.ccCacheName || "";
       if (!expected || !window.caches) return;
       return caches.keys().then(function (keys) {
         const stale = keys.some(function (key) { return key !== expected; });

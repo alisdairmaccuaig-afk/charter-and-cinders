@@ -150,12 +150,14 @@ def _patch_runtime(cdn_dst):
 
 def _publish_sidecars(folder):
     """Copy the boot overlay, cache worker, music and self-hosted runtime."""
+    build = _build_id(folder)
     boot = ROOT / "scripts" / "web_boot.js"
     if boot.is_file():
-        shutil.copy2(boot, folder / "boot.js")
+        text = boot.read_text(encoding="utf-8").replace("__BUILD__", build)
+        (folder / "boot.js").write_text(text, encoding="utf-8")
     sw = ROOT / "scripts" / "web_sw.js"
     if sw.is_file():
-        text = sw.read_text(encoding="utf-8").replace("__BUILD__", _build_id(folder))
+        text = sw.read_text(encoding="utf-8").replace("__BUILD__", build)
         (folder / "sw.js").write_text(text, encoding="utf-8")
     theme = ASSETS_SRC / "audio" / "title.ogg"
     if theme.is_file():

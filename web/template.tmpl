@@ -399,7 +399,7 @@ frameborder="1"
         window.ccTouchQueue = []
         window.ccSafeInsets = () => {
             const probe = document.createElement("div")
-            probe.style.cssText = "position:fixed;visibility:hidden;padding:var(--sat) var(--sar) var(--sab) var(--sal)"
+            probe.style.cssText = "position:fixed;visibility:hidden;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)"
             document.body.appendChild(probe)
             const style = getComputedStyle(probe)
             const insets = {

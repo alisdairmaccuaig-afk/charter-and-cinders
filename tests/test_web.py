@@ -163,6 +163,12 @@ def test_overlapping_badges_pick_the_nearest_centre():
     assert found is right
 
 
+def _rects_overlap(left, right):
+    ax, ay, aw, ah = left
+    bx, by, bw, bh = right
+    return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
+
+
 def test_title_buttons_are_large_and_tappable():
     for width, height in ((390, 844), (844, 390)):
         buttons = title_buttons(width, height, 48)
@@ -172,6 +178,46 @@ def test_title_buttons_are_large_and_tappable():
             assert button["rect"][2] >= 48
             assert button["rect"][3] >= 48
             assert hit_button(buttons, button["rect"][0] + 4, button["rect"][1] + 4) == button["label"]
+
+
+def test_buttons_fit_every_phone_size_and_pixel_ratio():
+    sizes = ((320, 568), (390, 844), (412, 915), (844, 390), (915, 412), (1280, 720))
+    insets_css = ((0, 0, 0, 0), (47, 0, 34, 0), (0, 47, 21, 47))
+    for css_w, css_h in sizes:
+        for dpr in (1, 2, 3):
+            width, height = css_w * dpr, css_h * dpr
+            touch = 48 * dpr
+            for inset in insets_css:
+                insets = tuple(value * dpr for value in inset)
+                pad = 8 * dpr
+                buttons = title_buttons(
+                    width, height, touch, insets,
+                    measure=lambda label, scale=dpr: len(label) * 9 * scale,
+                )
+                assert [button["label"] for button in buttons] == ["Tap to start", "New world"]
+                for button in buttons:
+                    x, y, w, h = button["rect"]
+                    assert h >= 48 * dpr
+                    assert w >= 48 * dpr
+                    assert x >= insets[3] + pad - 1
+                    assert y >= insets[0] + pad - 1
+                    assert x + w <= width - insets[1] - pad + 1
+                    assert y + h <= height - insets[2] - pad + 1
+                    assert len(button["label"]) * 9 * dpr <= w
+                assert not _rects_overlap(buttons[0]["rect"], buttons[1]["rect"])
+
+                layout = choose_layout(width, height, touch, insets)
+                play = play_buttons(layout, "world", touch)
+                assert len(play) == 6
+                for index, button in enumerate(play):
+                    x, y, w, h = button["rect"]
+                    assert h >= 48 * dpr - 1
+                    assert x >= insets[3]
+                    assert y >= insets[0]
+                    assert x + w <= width - insets[1] + 1
+                    assert y + h <= height - insets[2] - pad + 1
+                    for other in play[index + 1:]:
+                        assert not _rects_overlap(button["rect"], other["rect"])
 
 
 def test_panel_shows_tile_and_settlement_groups():
