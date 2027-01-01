@@ -90,7 +90,8 @@ python -m http.server 8000 --directory web-dist
 ```
 
 `scripts/build_web.py` copies the package and any title assets into `web/`, then
-runs pygbag. Open `http://127.0.0.1:8000/` in Chrome. The first load downloads
+runs pygbag. It also writes the finished page into `web/` and `web-dist/`.
+Open `http://127.0.0.1:8000/` in Chrome. The first load downloads
 the Python and numpy WebAssembly builds, so it can take a little while.
 
 You can also run the pygame viewer on the desktop, without the browser:

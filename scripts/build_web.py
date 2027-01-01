@@ -62,7 +62,29 @@ def build():
     if DIST.exists():
         shutil.rmtree(DIST)
     shutil.copytree(built, DIST)
+    # Keep the playable site next to the pygbag entry point so it can be published.
+    for name in ("index.html", "favicon.png", "web.apk", "web.tar.gz"):
+        shutil.copy2(built / name, WEB / name)
+    _add_link_preview(WEB / "index.html")
     print(f"Browser build written to {DIST}")
+
+
+def _add_link_preview(index_path):
+    """Put the share-card tags back after pygbag rewrites index.html."""
+    if not (WEB / "og.jpg").is_file():
+        return
+    text = index_path.read_text(encoding="utf-8")
+    if 'property="og:image"' in text:
+        return
+    tags = """    <meta property="og:title" content="Charter & Cinders">
+    <meta property="og:image" content="/og.jpg">
+    <meta property="og:image:type" content="image/jpeg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
+"""
+    text = text.replace("    <title>Charter & Cinders</title>\n", "    <title>Charter & Cinders</title>\n" + tags, 1)
+    index_path.write_text(text, encoding="utf-8")
 
 
 if __name__ == "__main__":
