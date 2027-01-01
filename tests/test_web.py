@@ -144,7 +144,7 @@ def test_settlement_badges_are_large_enough_to_see():
 
     for tile in (2, 8, 16):
         diameter = settlement_badge_radius(tile, 48) * 2
-        assert 32 <= diameter <= 40
+        assert 40 <= diameter <= 44
         assert settlement_hit_radius(tile, 48) >= 24
 
 

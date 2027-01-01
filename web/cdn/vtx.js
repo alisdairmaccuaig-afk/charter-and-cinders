@@ -15,7 +15,7 @@ readline.complete = function (line) {
 if (!window.Terminal) {
     var xterm_cdn
     if (window.Module.config && window.Module.config.cdn) {
-        xterm_cdn = window.Module.config.cdn+"../vt/"
+        xterm_cdn = new URL("../vt/", new URL(window.Module.config.cdn, window.location.href)).href
         console.log("Terminal+ImageAddon importing from CDN :", xterm_cdn)
     } else {
         xterm_cdn = xterm_cdn || "https://pygame-web.github.io/cdn/vt/"

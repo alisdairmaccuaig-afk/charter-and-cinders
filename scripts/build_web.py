@@ -101,12 +101,62 @@ def _shrink_title_image(path):
     image.save(path, quality=72, optimize=True, progressive=True)
 
 
+def _build_id(folder):
+    """Short id so a new publish does not reuse the previous cache."""
+    import hashlib
+    digest = hashlib.sha256()
+    for name in ("web.tar.gz", "boot.js", "index.html"):
+        path = folder / name
+        if path.is_file():
+            digest.update(path.read_bytes())
+    source = ROOT / "scripts" / "web_sw.js"
+    if source.is_file():
+        digest.update(source.read_bytes())
+    return digest.hexdigest()[:12]
+
+
+def _patch_runtime(cdn_dst):
+    """Keep the self-hosted runtime loadable in desktop Chrome."""
+    vtx = cdn_dst / "vtx.js"
+    if vtx.is_file():
+        text = vtx.read_text(encoding="utf-8")
+        text = text.replace(
+            'xterm_cdn = window.Module.config.cdn+"../vt/"',
+            'xterm_cdn = new URL("../vt/", new URL(window.Module.config.cdn, window.location.href)).href',
+        )
+        vtx.write_text(text, encoding="utf-8")
+    browserfs = cdn_dst / "0.9.3" / "browserfs.min.js"
+    if browserfs.is_file():
+        text = browserfs.read_text(encoding="utf-8")
+        if "window.BrowserFS" not in text:
+            browserfs.write_text(
+                text.rstrip() + "\nwindow.BrowserFS = window.BrowserFS || { unused: true };\n",
+                encoding="utf-8",
+            )
+    main_js = cdn_dst / "0.9.3" / "cpython312" / "main.js"
+    if main_js.is_file():
+        text = main_js.read_text(encoding="utf-8")
+        text = text.replace('console.error("PyMain: BrowserFS not found")', "void 0")
+        text = text.replace('console.log("PyMain: found BrowserFS")', "void 0")
+        main_js.write_text(text, encoding="utf-8")
+    empty = cdn_dst / "0.9.3" / "empty.html"
+    if not empty.is_file():
+        empty.write_text(
+            "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+            "<title>Charter &amp; Cinders</title></head><body></body></html>\n",
+            encoding="utf-8",
+        )
+
+
 def _publish_sidecars(folder):
     """Copy the boot overlay, cache worker, music and self-hosted runtime."""
-    for source_name, dest_name in (("web_boot.js", "boot.js"), ("web_sw.js", "sw.js")):
-        source = ROOT / "scripts" / source_name
-        if source.is_file():
-            shutil.copy2(source, folder / dest_name)
+    boot = ROOT / "scripts" / "web_boot.js"
+    if boot.is_file():
+        shutil.copy2(boot, folder / "boot.js")
+    sw = ROOT / "scripts" / "web_sw.js"
+    if sw.is_file():
+        text = sw.read_text(encoding="utf-8").replace("__BUILD__", _build_id(folder))
+        (folder / "sw.js").write_text(text, encoding="utf-8")
     theme = ASSETS_SRC / "audio" / "title.ogg"
     if theme.is_file():
         shutil.copy2(theme, folder / "title.ogg")
@@ -118,6 +168,8 @@ def _publish_sidecars(folder):
         if cdn_dst.exists():
             shutil.rmtree(cdn_dst)
         shutil.copytree(cdn_src, cdn_dst)
+    if cdn_dst.is_dir():
+        _patch_runtime(cdn_dst)
     index = folder / "index.html"
     if index.is_file():
         _point_index_at_local_runtime(index)
@@ -128,12 +180,20 @@ def _point_index_at_local_runtime(index_path):
     text = index_path.read_text(encoding="utf-8")
     text = text.replace("https://pygame-web.github.io/cdn/0.9.3/", "cdn/0.9.3/")
     text = text.replace('"cdn" : "cdn/0.9.3/"', '"cdn" : "cdn/0.9.3/"')
+    boot_src = "boot.js?v=" + _build_id(index_path.parent)
     if "boot.js" not in text:
         text = text.replace(
             '<script src="cdn/0.9.3/pythons.js"',
-            '<script src="boot.js"></script>\n<script src="cdn/0.9.3/pythons.js"',
+            '<script src="' + boot_src + '"></script>\n<script src="cdn/0.9.3/pythons.js"',
             1,
         )
+    else:
+        text = text.replace('src="boot.js"', 'src="' + boot_src + '"', 1)
+        text = text.replace("src='boot.js'", 'src="' + boot_src + '"', 1)
+    text = text.replace(
+        "padding: 12px 24px;\n /*           display: none; */",
+        "padding: 12px 24px;\n            display: none;",
+    )
     index_path.write_text(text, encoding="utf-8")
 
 

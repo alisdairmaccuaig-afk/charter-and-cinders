@@ -1,6 +1,7 @@
 /* Boot overlay, local runtime redirect, staged progress and Retry. */
 (function () {
-  const STEP_TIMEOUT_MS = 60000;
+  const STALL_MS = 30000;
+  const IDLE_MS = 60000;
   const CDN_HOST = "https://pygame-web.github.io/cdn/";
 
   function localCdn(url) {
@@ -9,6 +10,49 @@
       return new URL(url.slice(CDN_HOST.length), new URL("cdn/", location.href)).href;
     }
     return url.replace("/cdn//", "/cdn/");
+  }
+
+  let lastByte = Date.now();
+  let lastActivity = Date.now();
+  let bytesSeen = 0;
+  let inFlight = 0;
+
+  function noteActivity() {
+    lastActivity = Date.now();
+  }
+
+  function noteBytes(count) {
+    if (!count) return;
+    bytesSeen += count;
+    lastByte = Date.now();
+    lastActivity = lastByte;
+    const info = document.getElementById("cc-detail");
+    if (info && !failed && !window.ccReady) {
+      const mb = (bytesSeen / (1024 * 1024)).toFixed(1);
+      info.textContent = "Downloaded " + mb + " MB. Still loading.";
+    }
+  }
+
+  function watchBody(response) {
+    if (!response || !response.body || typeof response.clone !== "function") {
+      noteActivity();
+      return response;
+    }
+    // clone() leaves the original body free for WebAssembly streaming.
+    const copy = response.clone();
+    if (!copy.body || !copy.body.getReader) {
+      noteActivity();
+      return response;
+    }
+    const reader = copy.body.getReader();
+    (function pump() {
+      reader.read().then(function (part) {
+        if (part.done) return;
+        noteBytes(part.value ? part.value.byteLength : 0);
+        pump();
+      }).catch(function () {});
+    })();
+    return response;
   }
 
   const originalFetch = window.fetch.bind(window);
@@ -22,15 +66,50 @@
   }
   window.fetch = function (input, init) {
     const signed = withSignIn(init);
+    let pending;
     if (typeof input === "string") {
-      return originalFetch(localCdn(input), signed);
-    }
-    if (input && typeof input.url === "string") {
+      pending = originalFetch(localCdn(input), signed);
+    } else if (input && typeof input.url === "string") {
       const rewritten = localCdn(input.url);
       const request = new Request(rewritten, input);
-      return originalFetch(request, signed);
+      pending = originalFetch(request, signed);
+    } else {
+      pending = originalFetch(input, signed);
     }
-    return originalFetch(input, signed);
+    inFlight += 1;
+    noteActivity();
+    return pending.then(function (response) {
+      inFlight = Math.max(0, inFlight - 1);
+      noteActivity();
+      return watchBody(response);
+    }, function (error) {
+      inFlight = Math.max(0, inFlight - 1);
+      noteActivity();
+      throw error;
+    });
+  };
+
+  const xhrOpen = XMLHttpRequest.prototype.open;
+  const xhrSend = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open = function (method, url) {
+    this.ccUrl = typeof url === "string" ? localCdn(url) : url;
+    return xhrOpen.apply(this, arguments);
+  };
+  XMLHttpRequest.prototype.send = function () {
+    const xhr = this;
+    let seen = 0;
+    inFlight += 1;
+    noteActivity();
+    xhr.addEventListener("progress", function (event) {
+      const loaded = event.loaded || 0;
+      noteBytes(Math.max(0, loaded - seen));
+      seen = loaded;
+    });
+    xhr.addEventListener("loadend", function () {
+      inFlight = Math.max(0, inFlight - 1);
+      noteActivity();
+    });
+    return xhrSend.apply(this, arguments);
   };
 
   const overlay = document.createElement("div");
@@ -45,23 +124,25 @@
     "</div>";
   const style = document.createElement("style");
   style.textContent =
-    "#cc-boot{position:fixed;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;" +
+    "#cc-boot{position:fixed;inset:0;z-index:1000000;display:flex;align-items:center;justify-content:center;" +
     "background:#120e0c;color:#ece0c4;font-family:sans-serif;padding:24px;box-sizing:border-box}" +
     "#cc-boot .cc-card{width:min(420px,100%);text-align:center}" +
     "#cc-boot h1{color:#e8c460;font-size:28px;margin:0 0 16px}" +
     "#cc-boot progress{width:100%;height:16px}" +
     "#cc-retry{margin-top:16px;min-height:48px;min-width:140px;font-size:18px;" +
-    "background:#483020;color:#ece0c4;border:2px solid #e8c460;border-radius:10px}";
+    "background:#483020;color:#ece0c4;border:2px solid #e8c460;border-radius:10px}" +
+    "#infobox{display:none !important}";
   document.documentElement.appendChild(style);
 
   function mount() {
     if (!document.body) return;
     if (!document.getElementById("cc-boot")) document.body.appendChild(overlay);
+    const box = document.getElementById("infobox");
+    if (box) box.style.display = "none";
   }
   if (document.body) mount();
   else document.addEventListener("DOMContentLoaded", mount);
 
-  let stageStarted = Date.now();
   let failed = false;
   let stageName = "Starting";
   const stages = { runtime: 15, python: 40, graphics: 70, title: 100 };
@@ -69,16 +150,17 @@
   window.ccSetStage = function (name, detail) {
     if (failed) return;
     mount();
-    stageStarted = Date.now();
+    noteActivity();
     stageName = detail || name;
     const stage = document.getElementById("cc-stage");
     const info = document.getElementById("cc-detail");
     const bar = document.getElementById("cc-progress");
     if (stage) stage.textContent = detail || name;
-    if (info) info.textContent = "This step can take up to a minute on a slow connection.";
+    if (info && name !== "title") info.textContent = "Loading. A slow connection can take a while.";
     if (bar && stages[name]) bar.value = stages[name];
     if (name === "title") {
       window.ccReady = true;
+      window.ccWorldStarting = false;
       const boot = document.getElementById("cc-boot");
       if (boot) boot.remove();
     }
@@ -86,7 +168,10 @@
 
   window.ccFail = function (message, step) {
     failed = true;
+    window.ccWorldStarting = false;
     mount();
+    const boot = document.getElementById("cc-boot");
+    if (boot) boot.style.display = "flex";
     const stage = document.getElementById("cc-stage");
     const info = document.getElementById("cc-detail");
     const retry = document.getElementById("cc-retry");
@@ -108,36 +193,53 @@
   }, true);
 
   setInterval(function () {
-    if (failed || window.ccReady) return;
-    if (Date.now() - stageStarted > STEP_TIMEOUT_MS) {
-      window.ccFail("This step took longer than a minute. Check the connection and retry.", stageName);
+    if (failed) return;
+    const watchingBoot = !window.ccReady;
+    const watchingWorld = !!window.ccWorldStarting;
+    if (!watchingBoot && !watchingWorld) return;
+    const now = Date.now();
+    if (inFlight > 0 && now - lastByte > STALL_MS) {
+      window.ccFail("The download stopped. Check the connection and retry.", stageName);
+      return;
+    }
+    if (inFlight === 0 && now - lastActivity > IDLE_MS) {
+      window.ccFail("This step stopped making progress. Check the connection and retry.", stageName);
     }
   }, 1000);
 
-  const warm = [
-    "cdn/0.9.3/pythons.js",
-    "cdn/0.9.3/cpython312/main.js",
-    "cdn/0.9.3/cpython312/main.wasm",
-    "cdn/0.9.3/cpython312/main.data",
-    "cdn/index-0.9.3-cp312.json",
-    "cdn/cp312/pygame_ce-2.5.7-cp312-cp312-wasm32_bi_emscripten.whl",
-    "web.tar.gz",
-  ];
   window.ccSetStage("runtime", "Downloading the game runtime");
-  Promise.all(warm.map(function (path) {
-    return originalFetch(path, { credentials: "same-origin" }).then(function (response) {
-      const type = response.headers.get("content-type") || "";
-      if (!response.ok || type.indexOf("text/html") !== -1) throw new Error(path);
-      return response.arrayBuffer();
-    });
-  })).then(function () {
-    window.ccSetStage("python", "Starting Python");
-  }).catch(function (error) {
-    window.ccFail("Could not download " + (error && error.message ? error.message : "the game files") + ".", stageName);
-  });
 
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("sw.js").catch(function () {});
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener("controllerchange", function () {
+      if (!hadController || window.ccReloadedForUpdate) return;
+      window.ccReloadedForUpdate = true;
+      location.reload();
+    });
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(function (registration) {
+      registration.update().catch(function () {});
+    }).catch(function () {});
+    fetch("sw.js?check=" + Date.now(), { cache: "no-store", credentials: "same-origin" }).then(function (response) {
+      return response.text();
+    }).then(function (text) {
+      const match = text.match(/charter-cinders-[A-Za-z0-9]+/);
+      const expected = match && match[0];
+      if (!expected || !window.caches) return;
+      return caches.keys().then(function (keys) {
+        const stale = keys.some(function (key) { return key !== expected; });
+        if (!stale || sessionStorage.getItem("cc-sw-reset") === expected) return;
+        sessionStorage.setItem("cc-sw-reset", expected);
+        return navigator.serviceWorker.getRegistrations().then(function (registrations) {
+          return Promise.all(registrations.map(function (registration) { return registration.unregister(); }));
+        }).then(function () {
+          return Promise.all(keys.map(function (key) { return caches.delete(key); }));
+        }).then(function () {
+          return navigator.serviceWorker.register("sw.js", { updateViaCache: "none" });
+        }).then(function () {
+          location.reload();
+        });
+      });
+    }).catch(function () {});
   }
 
   // Fetch the theme in the page. Awaiting fetch() from Python breaks pygbag's loop.

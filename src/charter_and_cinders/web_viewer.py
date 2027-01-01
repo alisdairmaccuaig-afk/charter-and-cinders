@@ -214,6 +214,9 @@ class WebGame:
         self.confirm_new_world = False
         self.scaled_key = None
         self.scaled_surface = None
+        self.scaled_origin = (0, 0)
+        self.start_failed = False
+        self.retry_rect = None
         self.badge_offsets = {}
         self.badge_cache_key = None
         self.badge_cache = None
@@ -403,6 +406,7 @@ class WebGame:
         self.region_surface = None
         self.scaled_surface = None
         self.scaled_key = None
+        self.scaled_origin = (0, 0)
         self.region = None
         self.selected = None
         self.badge_offsets = {}
@@ -460,9 +464,28 @@ class WebGame:
 
     async def start_world(self, seed):
         """Generate a world, showing a loading message while it works."""
+        try:
+            await self._start_world(seed)
+        except Exception as exc:
+            import traceback
+            traceback.print_exc()
+            self.busy = False
+            self.phase = "loading"
+            step = getattr(self, "loading_step", "Starting the world")
+            detail = f"{type(exc).__name__}: {exc}"
+            self.loading_text = "Could not start"
+            self.loading_detail = f"{step}: {detail}"
+            print("start failed:", step, detail)
+            self._show_start_error(step, detail)
+        else:
+            self._set_world_starting(False)
+
+    async def _start_world(self, seed):
         self.busy = True
+        self.start_failed = False
         self.confirm_new_world = False
         self.phase = "loading"
+        self._set_world_starting(True)
         self._drop_world()
         self.loading_text = "Generating world..."
         self.loading_step = "Generating world"
@@ -732,6 +755,17 @@ class WebGame:
                 drawn = small.render(line, True, GOLD)
                 self.screen.blit(drawn, drawn.get_rect(center=(width // 2, y)))
                 y += small.get_height() + 2
+        self.retry_rect = None
+        if self.start_failed:
+            button_w = int(max(self.touch_px, self._px(140)))
+            button_h = int(max(self.touch_px, self._px(48)))
+            rect = pygame.Rect(0, 0, button_w, button_h)
+            rect.center = (width // 2, min(height - button_h, y + button_h))
+            self.retry_rect = rect
+            pygame.draw.rect(self.screen, BUTTON, rect, border_radius=10)
+            pygame.draw.rect(self.screen, BUTTON_EDGE, rect, 2, border_radius=10)
+            label = font.render("Retry", True, PARCHMENT)
+            self.screen.blit(label, label.get_rect(center=rect.center))
 
     def _draw_play(self):
         self.screen.fill(INK)
@@ -754,19 +788,32 @@ class WebGame:
             map_w, map_h = self._map_size()
             pixel_w = max(1, int(map_w * self.tile_size))
             pixel_h = max(1, int(map_h * self.tile_size))
-            cache_key = (self.zoom, pixel_w, pixel_h, id(source))
-            if self.scaled_key != cache_key or self.scaled_surface is None:
-                # Cache the scaled map for this zoom. Later frames only blit the visible part.
-                scaled = pygame.transform.scale(source, (pixel_w, pixel_h))
-                self.scaled_surface = scaled.convert()
-                self.scaled_key = cache_key
-            visible = pygame.Rect(int(self.cam_x), int(self.cam_y), mw, mh)
-            visible = visible.clip(self.scaled_surface.get_rect())
-            if visible.width > 0 and visible.height > 0:
+            # Scale only the tiles on screen. A full max-zoom map is thousands of
+            # pixels across and does not fit in a phone browser's memory.
+            scale_x = pixel_w / max(1, map_w)
+            scale_y = pixel_h / max(1, map_h)
+            src_left = max(0, int(self.cam_x / scale_x) - 1)
+            src_top = max(0, int(self.cam_y / scale_y) - 1)
+            src_right = min(map_w, int((self.cam_x + mw) / scale_x) + 2)
+            src_bottom = min(map_h, int((self.cam_y + mh) / scale_y) + 2)
+            if src_right > src_left and src_bottom > src_top:
+                cache_key = (
+                    self.zoom, round(self.tile_size, 3), src_left, src_top,
+                    src_right, src_bottom, id(source),
+                )
+                if self.scaled_key != cache_key or self.scaled_surface is None:
+                    piece = source.subsurface(
+                        (src_left, src_top, src_right - src_left, src_bottom - src_top)
+                    )
+                    dest_w = max(1, int(round((src_right - src_left) * scale_x)))
+                    dest_h = max(1, int(round((src_bottom - src_top) * scale_y)))
+                    self.scaled_surface = pygame.transform.scale(piece, (dest_w, dest_h))
+                    self.scaled_key = cache_key
+                    self.scaled_origin = (src_left * scale_x, src_top * scale_y)
+                origin_x, origin_y = self.scaled_origin
                 view.blit(
                     self.scaled_surface,
-                    (visible.x - int(self.cam_x), visible.y - int(self.cam_y)),
-                    visible,
+                    (int(origin_x - self.cam_x), int(origin_y - self.cam_y)),
                 )
         self._draw_settlements(view)
         self._draw_selection(view)
@@ -841,7 +888,7 @@ class WebGame:
         pygame.draw.circle(view, (12, 10, 8), (int(cx), int(cy)), radius + 3)
         pygame.draw.circle(view, (30, 25, 20), (int(cx), int(cy)), radius)
         pygame.draw.circle(view, GOLD, (int(cx), int(cy)), radius, 3)
-        glyph = _glyph(str(count), GOLD, 16)
+        glyph = _glyph(str(count), GOLD, int(self._px(16)))
         view.blit(glyph, glyph.get_rect(center=(int(cx), int(cy))))
 
     def _draw_selection(self, view):
@@ -945,8 +992,32 @@ class WebGame:
             self.bar_key = key
         self.screen.blit(self.bar_surface, (bx, by))
 
+    def _set_world_starting(self, starting):
+        """Tell the page to watch the world-tool download for a stall."""
+        if sys.platform != "emscripten":
+            return
+        try:
+            import platform
+            platform.window.ccWorldStarting = bool(starting)
+        except Exception:
+            return
+
+    def _retry_start(self):
+        """Reload so a blocked world-tool download can be tried again."""
+        if sys.platform == "emscripten":
+            try:
+                import platform
+                platform.window.location.reload()
+                return
+            except Exception as exc:
+                print("retry:", exc)
+        self.start_failed = False
+        self.phase = "title"
+
     def _show_start_error(self, step, detail):
         """Put the failing step and error on the boot overlay, with Retry."""
+        self.start_failed = True
+        self._set_world_starting(False)
         if sys.platform != "emscripten":
             return
         try:
@@ -967,38 +1038,50 @@ class WebGame:
 
     def _draw_legend(self):
         width, height = self.screen.get_size()
-        box = pygame.Rect(16, 16, min(280, width - 32), min(220, height - 32))
+        margin = int(self._px(16))
+        box = pygame.Rect(margin, margin, min(int(self._px(280)), width - margin * 2), min(int(self._px(260)), height - margin * 2))
         pygame.draw.rect(self.screen, PANEL, box)
         pygame.draw.rect(self.screen, BUTTON_EDGE, box, 2)
         font = self._font_px(16)
-        y = box.y + 10
+        y = box.y + int(self._px(10))
         title = font.render("Legend", True, GOLD)
-        self.screen.blit(title, (box.x + 10, y))
-        y += 26
+        self.screen.blit(title, (box.x + int(self._px(10)), y))
+        y += int(self._px(26))
         from charter_and_cinders.settlements import TIERS
+        badge = int(self._px(16))
         for tier in TIERS:
-            sprite = _badge_sprite(tier, 16)
-            self.screen.blit(sprite, (box.x + 8, y))
+            sprite = _badge_sprite(tier, badge)
+            self.screen.blit(sprite, (box.x + int(self._px(8)), y))
             label = font.render(tier["name"], True, tuple(tier["colour"]))
-            self.screen.blit(label, (box.x + 48, y + 6))
-            y += 36
+            self.screen.blit(label, (box.x + int(self._px(48)), y + int(self._px(6))))
+            y += int(self._px(40))
+
+    def _chooser_layout(self):
+        """Chooser box and row height, in framebuffer pixels."""
+        width, height = self.screen.get_size()
+        row_h = int(max(self.touch_px, self._px(48)))
+        gap = int(self._px(8))
+        count = max(1, len(self.chooser or []))
+        box_h = min(height // 2, gap + count * row_h + gap)
+        margin = int(self._px(16))
+        box = pygame.Rect(margin, height // 4, width - margin * 2, box_h)
+        return box, row_h, gap
 
     def _draw_chooser(self):
-        width, height = self.screen.get_size()
-        box = pygame.Rect(16, height // 4, width - 32, min(height // 2, 48 * (len(self.chooser) + 1)))
+        box, row_h, gap = self._chooser_layout()
         pygame.draw.rect(self.screen, PANEL, box)
         pygame.draw.rect(self.screen, BUTTON_EDGE, box, 2)
         font = self._font_px(16)
-        y = box.y + 8
+        y = box.y + gap
         for settlement_id in self.chooser:
             settlement = self._settlement_by_id.get(settlement_id)
             if settlement is None:
                 continue
-            row = pygame.Rect(box.x + 8, y, box.w - 16, 44)
+            row = pygame.Rect(box.x + gap, y, box.w - gap * 2, row_h - int(self._px(4)))
             pygame.draw.rect(self.screen, BUTTON, row, border_radius=6)
             label = font.render(settlement.name, True, PARCHMENT)
-            self.screen.blit(label, (row.x + 8, row.y + 10))
-            y += 48
+            self.screen.blit(label, label.get_rect(midleft=(row.x + gap, row.centery)))
+            y += row_h
 
     def _open_cluster(self, cluster):
         """Zoom in on a counted badge, or list its settlements at full zoom."""
@@ -1057,6 +1140,10 @@ class WebGame:
             self.change_zoom(0.8)
 
     async def handle_tap(self, x, y):
+        if self.phase == "loading" and self.start_failed and self.retry_rect is not None:
+            if self.retry_rect.collidepoint(x, y):
+                self._retry_start()
+            return
         if self.busy or self.phase == "loading":
             return
         if self.phase == "title":
@@ -1065,19 +1152,7 @@ class WebGame:
             # Start music without waiting. A slow or missing track must not hold the title.
             asyncio.create_task(self._start_music())
             seed = self.new_world() if label == "New world" else self.seed
-            try:
-                await self.start_world(seed)
-            except Exception as exc:
-                import traceback
-                traceback.print_exc()
-                self.busy = False
-                self.phase = "loading"
-                step = getattr(self, "loading_step", "Starting the world")
-                detail = f"{type(exc).__name__}: {exc}"
-                self.loading_text = "Could not start"
-                self.loading_detail = f"{step}: {detail}"
-                print("start failed:", step, detail)
-                self._show_start_error(step, detail)
+            await self.start_world(seed)
             return
         if self.phase != "play":
             return
@@ -1107,11 +1182,10 @@ class WebGame:
         self.select_at(x, y)
 
     def _tap_chooser(self, x, y):
-        width, height = self.screen.get_size()
-        box = pygame.Rect(16, height // 4, width - 32, min(height // 2, 48 * (len(self.chooser) + 1)))
-        row_y = box.y + 8
+        box, row_h, gap = self._chooser_layout()
+        row_y = box.y + gap
         for settlement_id in list(self.chooser):
-            row = pygame.Rect(box.x + 8, row_y, box.w - 16, 44)
+            row = pygame.Rect(box.x + gap, row_y, box.w - gap * 2, row_h - int(self._px(4)))
             if row.collidepoint(x, y):
                 settlement = self._settlement_by_id.get(settlement_id)
                 self.chooser = None
@@ -1125,7 +1199,7 @@ class WebGame:
                 self.panel_scroll = 0.0
                 self.message = settlement.name
                 return
-            row_y += 48
+            row_y += row_h
         self.chooser = None
 
     def handle_keydown(self, event):

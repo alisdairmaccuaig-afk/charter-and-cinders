@@ -133,14 +133,12 @@ def tile_centre(tile_x, tile_y, cam_x, cam_y, tile_size):
 def settlement_badge_radius(tile_size, touch_px):
     """Drawn radius of a settlement badge.
 
-    The mark stays about 32-40 px across so it looks tappable. The tap area
+    The mark stays about 40-44 px across so it looks tappable. The tap area
     stays at least a fingertip, even when badges sit close together.
     """
-    diameter = 36.0
-    if tile_size >= 14:
-        diameter = min(40.0, max(32.0, tile_size * 1.1))
-    else:
-        diameter = 32.0 if touch_px < 56 else 36.0
+    diameter = 42.0
+    if tile_size >= 18:
+        diameter = 44.0
     return diameter / 2.0
 
 

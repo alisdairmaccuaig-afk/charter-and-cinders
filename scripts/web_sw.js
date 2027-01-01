@@ -1,5 +1,5 @@
-/* Cache the runtime, wheels and game bundle so a second visit is fast. */
-const CACHE = "charter-cinders-v2";
+/* Cache the runtime and wheels. The page itself is always checked on the network. */
+const CACHE = "charter-cinders-__BUILD__";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());
@@ -23,6 +23,25 @@ function wantsHtml(request) {
   return path.endsWith("/") || path.endsWith(".html");
 }
 
+function networkFirst(request) {
+  const path = new URL(request.url).pathname;
+  return (
+    wantsHtml(request) ||
+    path.endsWith("/boot.js") ||
+    path.endsWith("/sw.js") ||
+    path.endsWith("/web.tar.gz") ||
+    path.endsWith("/web.apk")
+  );
+}
+
+async function fromNetwork(request, cache) {
+  const response = await fetch(request, { credentials: "same-origin" });
+  if (response && response.ok && !(isHtml(response) && !wantsHtml(request))) {
+    cache.put(request, response.clone());
+  }
+  return response;
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
@@ -30,14 +49,19 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   event.respondWith(
     caches.open(CACHE).then(async (cache) => {
+      if (networkFirst(request)) {
+        try {
+          return await fromNetwork(request, cache);
+        } catch (error) {
+          const cached = await cache.match(request);
+          if (cached) return cached;
+          throw error;
+        }
+      }
       const cached = await cache.match(request);
       // A login page saved under a wheel or wasm URL must not be reused.
       if (cached && !(isHtml(cached) && !wantsHtml(request))) return cached;
-      const response = await fetch(request, { credentials: "same-origin" });
-      if (response && response.ok && !(isHtml(response) && !wantsHtml(request))) {
-        cache.put(request, response.clone());
-      }
-      return response;
+      return fromNetwork(request, cache);
     })
   );
 });
