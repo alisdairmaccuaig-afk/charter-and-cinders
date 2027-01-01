@@ -18,8 +18,12 @@ dependencies = [
 dev = [
     "pytest>=8.0",
     "ruff>=0.6",
+    "pygame-ce>=2.4",
 ]
 audio = [
+    "pygame-ce>=2.4",
+]
+minigames = [
     "pygame-ce>=2.4",
 ]
 web = [

@@ -892,6 +892,23 @@ def present_console(context, console):
 def run_viewer(seed=0, max_frames=None, keys_for_test=None):
     """Open the viewer window. The optional arguments are only used for testing."""
     viewer = Viewer(seed)
+    while True:
+        action = _run_viewer_window(viewer, max_frames, keys_for_test)
+        if action != "minigames":
+            break
+        # Close the tcod window first: pygame and tcod both use SDL.
+        try:
+            from charter_and_cinders.minigames.launcher import run as run_minigames
+            run_minigames()
+        except Exception as exc:
+            viewer.add_log(f"Minigames could not start: {exc}")
+        if max_frames is not None or keys_for_test is not None:
+            break
+    return viewer
+
+
+def _run_viewer_window(viewer, max_frames=None, keys_for_test=None):
+    """Run the tcod map until the player quits or asks for the minigames."""
     tileset = load_tileset()
     window_w, window_h = starting_window_size()
     audio.init_audio()
@@ -903,6 +920,7 @@ def run_viewer(seed=0, max_frames=None, keys_for_test=None):
         keys.W: (0, -1), keys.S: (0, 1), keys.A: (-1, 0), keys.D: (1, 0),
     }
 
+    action = None
     flags = tcod.sdl.video.WindowFlags.RESIZABLE
     with tcod.context.new(width=window_w, height=window_h, tileset=tileset,
                           title="Charter & Cinders", sdl_window_flags=flags) as context:
@@ -923,9 +941,14 @@ def run_viewer(seed=0, max_frames=None, keys_for_test=None):
                 events = tcod.event.wait(0.05)
             for event in events:
                 event = context.convert_event(event)
-                running = _handle_event(viewer, context, event, keys, moves) and running
+                result = _handle_event(viewer, context, event, keys, moves)
+                if result == "minigames":
+                    action = "minigames"
+                    running = False
+                    break
+                running = result and running
     audio.shutdown_audio()
-    return viewer
+    return action
 
 
 def _handle_event(viewer, context, event, keys, moves):
@@ -992,6 +1015,8 @@ def _handle_event(viewer, context, event, keys, moves):
         viewer.show_full_legend = True
         viewer._hide_tooltip()
         return True
+    if key == keys.F3:
+        return "minigames"
     if key == keys.F11:
         context.sdl_window.fullscreen = not context.sdl_window.fullscreen
         return True
