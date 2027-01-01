@@ -1,19 +1,13 @@
-# /// script
-# dependencies = [
-#   "numpy",
-# ]
-# ///
-
 """Web entry point for Charter & Cinders.
 
-pygbag looks for this file. Numpy is imported first so the browser build can
-download the WebAssembly wheel before the game starts.
+pygbag looks for this file. The title screen starts with pygame only.
+Numpy and the world simulation load after Tap to start, so the first
+screen does not wait for the large numpy wheel.
 """
 
-# pygbag needs numpy imported before the other modules. The path is set next
+# pygbag needs pygame imported before the other modules. The path is set next
 # so the game package can be found beside this file or in ../src.
 # ruff: noqa: E402, I001
-import numpy  # noqa: F401
 import pygame  # noqa: F401  # imported early so the browser build binds pygame
 import asyncio
 import sys

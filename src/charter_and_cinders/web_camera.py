@@ -133,14 +133,15 @@ def tile_centre(tile_x, tile_y, cam_x, cam_y, tile_size):
 def settlement_badge_radius(tile_size, touch_px):
     """Drawn radius of a settlement badge.
 
-    When the map is zoomed in, the badge is at least fingertip size. When the
-    whole world is zoomed out, a fingertip badge would hide the terrain, so the
-    drawn mark is smaller. The tap area stays fingertip sized either way.
+    The mark stays about 32-40 px across so it looks tappable. The tap area
+    stays at least a fingertip, even when badges sit close together.
     """
-    fingertip = touch_px / 2.0
-    if tile_size >= 10:
-        return max(fingertip, tile_size * 0.55)
-    return max(6.0, min(fingertip, max(8.0, tile_size * 1.4)))
+    diameter = 36.0
+    if tile_size >= 14:
+        diameter = min(40.0, max(32.0, tile_size * 1.1))
+    else:
+        diameter = 32.0 if touch_px < 56 else 36.0
+    return diameter / 2.0
 
 
 def settlement_hit_radius(tile_size, touch_px):
@@ -163,7 +164,8 @@ def nearest_settlement(settlements, screen_x, screen_y, positions, cam_x, cam_y,
             continue
         cx, cy = tile_centre(tile[0], tile[1], cam_x, cam_y, tile_size)
         dist = ((screen_x - cx) ** 2 + (screen_y - cy) ** 2) ** 0.5
-        if dist <= best_dist:
+        # Prefer the nearest badge centre when hit areas overlap.
+        if dist <= hit_radius and (best is None or dist < best_dist):
             best = settlement
             best_dist = dist
     return best

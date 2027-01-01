@@ -12,12 +12,8 @@ import asyncio
 import sys
 from pathlib import Path
 
-import numpy as np
 import pygame
 
-from charter_and_cinders.region import generate_region, region_of_world_tile
-from charter_and_cinders.settlements import TIER_BY_ID
-from charter_and_cinders.simulation import Simulation
 from charter_and_cinders.web_assets import find_title_audio, find_title_image
 from charter_and_cinders.web_camera import (
     TAP_SLOP_CSS_PX,
@@ -25,7 +21,6 @@ from charter_and_cinders.web_camera import (
     css_to_framebuffer,
     fit_tile_size,
     is_tap,
-    nearest_settlement,
     pan_camera,
     pinch_distance,
     pinch_tile_size,
@@ -36,12 +31,6 @@ from charter_and_cinders.web_camera import (
     touch_target_px,
     zoom_at,
 )
-from charter_and_cinders.web_info import (
-    panel_lines,
-    region_settlement_tiles,
-    settlement_for_world_tile,
-    world_settlement_tiles,
-)
 from charter_and_cinders.web_layout import (
     choose_layout,
     hit_button,
@@ -50,7 +39,6 @@ from charter_and_cinders.web_layout import (
     title_buttons,
     title_image_placement,
 )
-from charter_and_cinders.world import TERRAIN_TYPES
 
 # Colours for the plain title screen and the game chrome.
 INK = (18, 14, 12)
@@ -80,6 +68,11 @@ def _font(size):
 
 def _terrain_surface(terrain, river):
     """Turn a terrain grid into a pygame surface, one pixel per tile."""
+    # Numpy is imported here so the title screen can appear before the wheel loads.
+    import numpy as np
+
+    from charter_and_cinders.world import TERRAIN_TYPES
+
     colours = np.array([t["colour"] for t in TERRAIN_TYPES], dtype=np.uint8)
     rgb = colours[terrain].copy()
     rgb[river] = RIVER
@@ -94,24 +87,24 @@ class TitleAudio:
         self.path = find_title_audio(extra_roots)
         self.muted = False
         self.ready = False
+
+    def play(self):
+        """Start the theme after the tap-to-start gesture. Missing files are ignored."""
+        if self.path is None:
+            return
         try:
             if not pygame.mixer.get_init():
                 pygame.mixer.init()
             self.ready = pygame.mixer.get_init() is not None
-        except (pygame.error, AttributeError):
-            self.ready = False
-
-    def play(self):
-        """Start the theme after the tap-to-start gesture. Missing files are ignored."""
-        if not self.ready or self.path is None:
-            return
-        try:
+            if not self.ready:
+                return
             pygame.mixer.music.load(str(self.path))
             pygame.mixer.music.set_volume(0.0 if self.muted else 0.7)
             pygame.mixer.music.play(-1)
-        except (pygame.error, AttributeError):
+        except (pygame.error, AttributeError, OSError):
             # A missing or unreadable theme must not stop the game.
             self.path = None
+            self.ready = False
 
     def toggle_mute(self):
         self.muted = not self.muted
@@ -162,6 +155,11 @@ class WebGame:
         self.pinch_start_tile = None
         self.last_touch_ms = 0
         self.busy = False
+        self.panel_scroll = 0
+        self.confirm_new_world = False
+        self.scaled_key = None
+        self.scaled_surface = None
+        self.badge_offsets = {}
 
     # -- setup --------------------------------------------------------------
 
@@ -179,6 +177,17 @@ class WebGame:
             except pygame.error:
                 self.title_image = None
         self._refresh_metrics()
+        self._set_stage("title", "Tap to start")
+
+    def _set_stage(self, name, detail):
+        """Tell the boot overlay which step is running."""
+        if sys.platform != "emscripten":
+            return
+        try:
+            import platform
+            platform.window.ccSetStage(name, detail)
+        except Exception:
+            return
 
     def _fit_browser_canvas(self):
         """Make the pygame window fill a phone screen.
@@ -274,17 +283,63 @@ class WebGame:
             self.cam_x, self.cam_y, 0, 0, map_rect[2], map_rect[3], map_w, map_h, self.tile_size
         )
 
+    def _drop_world(self):
+        """Release the previous world so repeated New world taps do not keep old maps."""
+        self.sim = None
+        self.world_surface = None
+        self.region_surface = None
+        self.scaled_surface = None
+        self.scaled_key = None
+        self.region = None
+        self.selected = None
+        self.badge_offsets = {}
+
+    async def _load_world_tools(self):
+        """Import numpy and the simulation only when a world is about to be built."""
+        global Simulation, generate_region, region_of_world_tile
+        global TIER_BY_ID, panel_lines, region_settlement_tiles
+        global settlement_for_world_tile, world_settlement_tiles
+
+        self.loading_text = "Loading world tools..."
+        self.draw()
+        pygame.display.flip()
+        await asyncio.sleep(0)
+        if sys.platform == "emscripten":
+            try:
+                import micropip
+                await micropip.install("numpy")
+            except Exception as exc:
+                print("numpy install:", exc)
+        import numpy  # noqa: F401
+
+        from charter_and_cinders import web_info
+        from charter_and_cinders.region import generate_region, region_of_world_tile
+        from charter_and_cinders.settlements import TIER_BY_ID
+        from charter_and_cinders.simulation import Simulation
+        panel_lines = web_info.panel_lines
+        region_settlement_tiles = web_info.region_settlement_tiles
+        settlement_for_world_tile = web_info.settlement_for_world_tile
+        world_settlement_tiles = web_info.world_settlement_tiles
+
     async def start_world(self, seed):
         """Generate a world, showing a loading message while it works."""
         self.busy = True
+        self.confirm_new_world = False
         self.phase = "loading"
+        self._drop_world()
         self.loading_text = "Generating world..."
         self.draw()
         pygame.display.flip()
         await asyncio.sleep(0)
+        await self._load_world_tools()
 
         # Reuse the existing simulation. It builds the world, settlements and people.
+        self.loading_text = "Generating world..."
+        self.draw()
+        pygame.display.flip()
+        await asyncio.sleep(0)
         self.sim = Simulation(int(seed))
+        await asyncio.sleep(0)
         self.seed = self.sim.seed
         self.world_surface = _terrain_surface(self.sim.world.terrain, self.sim.world.river)
         self.zoom = "world"
@@ -293,6 +348,7 @@ class WebGame:
         self.tile_x = self.sim.world.width // 2
         self.tile_y = self.sim.world.height // 2
         self.selected = None
+        self.panel_scroll = 0
         self.message = f"Seed {self.seed}"
         self.phase = "play"
         self.busy = False
@@ -302,8 +358,8 @@ class WebGame:
 
     def new_world(self):
         """Pick a new random seed. The caller awaits start_world."""
-        seed = int(np.random.SeedSequence().entropy % 1_000_000)
-        return seed
+        import random
+        return random.randrange(1_000_000)
 
     def advance(self, months):
         self.sim.run(months)
@@ -396,10 +452,19 @@ class WebGame:
             settlements = [s for s in self.sim.settlements if s.id in positions]
 
         hit = settlement_hit_radius(self.tile_size, self.touch_px)
-        snapped = nearest_settlement(
-            settlements, point[0], point[1], positions,
-            self.cam_x, self.cam_y, self.tile_size, hit,
-        )
+        # Use the drawn badge centres, which may be nudged apart when crowded.
+        if not self.badge_offsets:
+            self._badge_centres()
+        snapped = None
+        best = hit
+        for settlement in settlements:
+            centre = self.badge_offsets.get(settlement.id)
+            if centre is None:
+                continue
+            dist = ((point[0] - centre[0]) ** 2 + (point[1] - centre[1]) ** 2) ** 0.5
+            if dist <= hit and (snapped is None or dist < best):
+                snapped = settlement
+                best = dist
         if snapped is not None:
             tile = positions[snapped.id]
             self.tile_x, self.tile_y = tile
@@ -497,8 +562,15 @@ class WebGame:
             map_w, map_h = self._map_size()
             pixel_w = max(1, int(map_w * self.tile_size))
             pixel_h = max(1, int(map_h * self.tile_size))
-            scaled = pygame.transform.scale(source, (pixel_w, pixel_h))
-            view.blit(scaled, (-int(self.cam_x), -int(self.cam_y)))
+            cache_key = (self.zoom, pixel_w, pixel_h, id(source))
+            if self.scaled_key != cache_key or self.scaled_surface is None:
+                self.scaled_surface = pygame.transform.scale(source, (pixel_w, pixel_h))
+                self.scaled_key = cache_key
+            view.blit(self.scaled_surface, (-int(self.cam_x), -int(self.cam_y)))
+            self._draw_settlements(view)
+            self._draw_selection(view)
+            self.screen.blit(view, (mx, my))
+            return
         self._draw_settlements(view)
         self._draw_selection(view)
         self.screen.blit(view, (mx, my))
@@ -508,22 +580,53 @@ class WebGame:
             return region_settlement_tiles(self.sim.settlements, self.region)
         return world_settlement_tiles(self.sim.settlements)
 
-    def _draw_settlements(self, view):
+    def _badge_centres(self):
+        """Screen centres for visible settlements, nudged apart when badges overlap."""
         positions = self._settlement_positions()
         radius = settlement_badge_radius(self.tile_size, self.touch_px)
-        font = _font(max(14, int(radius)))
-        vw, vh = view.get_size()
+        centres = []
         for settlement in self.sim.settlements:
             tile = positions.get(settlement.id)
             if tile is None:
                 continue
             cx, cy = tile_centre(tile[0], tile[1], self.cam_x, self.cam_y, self.tile_size)
+            centres.append([settlement, cx, cy])
+        # Push overlapping badges apart so each centre stays easy to tap.
+        min_gap = radius * 2 + 2
+        for _ in range(3):
+            for i in range(len(centres)):
+                for j in range(i + 1, len(centres)):
+                    dx = centres[j][1] - centres[i][1]
+                    dy = centres[j][2] - centres[i][2]
+                    dist = (dx * dx + dy * dy) ** 0.5
+                    if dist >= min_gap or dist == 0:
+                        if dist == 0:
+                            centres[j][1] += min_gap / 2
+                        continue
+                    push = (min_gap - dist) / 2
+                    ux, uy = dx / dist, dy / dist
+                    centres[i][1] -= ux * push
+                    centres[i][2] -= uy * push
+                    centres[j][1] += ux * push
+                    centres[j][2] += uy * push
+        self.badge_offsets = {
+            item[0].id: (item[1], item[2]) for item in centres
+        }
+        return centres, radius
+
+    def _draw_settlements(self, view):
+        centres, radius = self._badge_centres()
+        font = _font(max(14, int(radius)))
+        vw, vh = view.get_size()
+        for settlement, cx, cy in centres:
             if cx < -radius or cy < -radius or cx > vw + radius or cy > vh + radius:
                 continue
             tier = TIER_BY_ID[settlement.tier]
             background = tuple(tier.get("background", (30, 25, 20)))
+            # A dark plate and a light rim make the badge read as a button.
+            pygame.draw.circle(view, (12, 10, 8), (int(cx), int(cy)), int(radius) + 3)
             pygame.draw.circle(view, background, (int(cx), int(cy)), int(radius))
-            pygame.draw.circle(view, tuple(tier["colour"]), (int(cx), int(cy)), int(radius), 2)
+            pygame.draw.circle(view, tuple(tier["colour"]), (int(cx), int(cy)), int(radius), 3)
             glyph = font.render(tier["symbol"], True, tuple(tier["colour"]))
             view.blit(glyph, glyph.get_rect(center=(int(cx), int(cy))))
 
@@ -543,35 +646,24 @@ class WebGame:
         )
         if self.message:
             lines.append(self.message)
-        # Drop blank lines, and the title block if the panel is short, so
-        # settlement population and top groups still fit on a phone.
         lines = [line for line in lines if line]
         line_h = font.get_height() + 1
         room = max(1, (ph - 12) // line_h)
-        if len(lines) > room:
-            # Keep the date and the selected tile. Settlement details already
-            # include food and trade, so those lines are not repeated above.
-            head_keys = ("Date:", "Tile:", "Terrain:", "Continent:", "Type:")
-            tail = []
-            if self.selected is not None:
-                start = next((i for i, line in enumerate(lines) if self.selected.name in line), None)
-                if start is not None:
-                    tail = lines[start:]
-            if not tail:
-                head_keys = head_keys + ("Food:", "Trade:")
-            head = [line for line in lines if line.startswith(head_keys)]
-            lines = (head + tail)[:room] if tail else lines[:room]
+        max_scroll = max(0, len(lines) - room)
+        self.panel_scroll = int(clamp(self.panel_scroll, 0, max_scroll))
+        visible = lines[self.panel_scroll:self.panel_scroll + room]
         # Keep every line inside the panel so it cannot run under the buttons.
         clip = self.screen.get_clip()
         self.screen.set_clip(pygame.Rect(px, py, pw, ph))
         y = py + 6
-        for line in lines:
-            if y + line_h > py + ph - 4:
-                break
+        for line in visible:
             colour = GOLD if line in ("Charter & Cinders", "Top groups:") else PARCHMENT
             text = font.render(line[: max(8, pw // 9)], True, colour)
             self.screen.blit(text, (px + 10, y))
             y += line_h
+        if max_scroll:
+            hint = _font(12).render("Drag to scroll", True, GOLD)
+            self.screen.blit(hint, (px + 10, py + ph - 16))
         self.screen.set_clip(clip)
 
     def _draw_bar(self):
@@ -594,9 +686,12 @@ class WebGame:
         x, y, w, h = self.layout["mute"]
         pygame.draw.rect(self.screen, BUTTON, (x, y, w, h), border_radius=8)
         pygame.draw.rect(self.screen, BUTTON_EDGE, (x, y, w, h), 2, border_radius=8)
-        label = "Muted" if self.audio and self.audio.muted else "Sound"
+        label = "Off" if self.audio and self.audio.muted else "On"
         font = _font(max(14, int(self.touch_px * 0.28)))
         text = font.render(label, True, PARCHMENT)
+        if text.get_width() > w - 8:
+            font = _font(12)
+            text = font.render(label, True, PARCHMENT)
         self.screen.blit(text, text.get_rect(center=(x + w // 2, y + h // 2)))
 
     # -- input --------------------------------------------------------------
@@ -615,6 +710,10 @@ class WebGame:
         elif label == "World":
             self.leave_region()
         elif label == "New world":
+            if not self.confirm_new_world:
+                self.confirm_new_world = True
+                self.message = "Tap New world again to confirm"
+                return
             await self.start_world(self.new_world())
         elif label == "+":
             self.change_zoom(1.25)
@@ -625,13 +724,10 @@ class WebGame:
         if self.busy or self.phase == "loading":
             return
         if self.phase == "title":
-            # The painted menu is only artwork. Only the real buttons start the game.
+            # A tap anywhere starts the game. New world is the only different choice.
             label = hit_button(self.title_button_list, x, y)
-            if label is None:
-                return
-            # Browsers only allow audio after a user gesture, so the theme starts here.
-            if self.audio:
-                self.audio.play()
+            # Start music without waiting. A slow or missing track must not hold the title.
+            asyncio.create_task(self._start_music())
             seed = self.new_world() if label == "New world" else self.seed
             await self.start_world(seed)
             return
@@ -701,6 +797,11 @@ class WebGame:
         old = self.pointers[pid]
         self.pointers[pid] = (x, y)
         if self.phase != "play":
+            return
+        px, py, pw, ph = self.layout["panel"]
+        if px <= x < px + pw and py <= y < py + ph:
+            self.panel_scroll += int((old[1] - y) / 16)
+            self.dragging = True
             return
         if len(self.pointers) >= 2 and self.pinch_start_distance:
             pts = list(self.pointers.values())[:2]
@@ -847,6 +948,44 @@ class WebGame:
             await asyncio.sleep(1 / 30)
 
         pygame.quit()
+
+
+    async def _start_music(self):
+        """Fetch and play the title theme after the tap. Failures stay silent."""
+        try:
+            if self.audio is None:
+                return
+            if self.audio.path is None and sys.platform == "emscripten":
+                await self._fetch_title_theme()
+            self.audio.play()
+        except Exception as exc:
+            print("title music:", exc)
+
+    async def _fetch_title_theme(self):
+        """Download the theme from beside the page, not from the pygbag bundle."""
+        try:
+            from pathlib import Path
+            response = await self._browser_fetch("title.ogg")
+            if not response:
+                return
+            target = Path("/tmp/title.ogg")
+            target.write_bytes(response)
+            self.audio.path = target
+        except Exception as exc:
+            print("title theme fetch:", exc)
+
+    async def _browser_fetch(self, path):
+        import platform
+        response = platform.window.fetch(path)
+        # pygbag fetch returns a promise-like object.
+        if hasattr(response, "__await__"):
+            response = await response
+        if not response.ok:
+            return None
+        buffer = response.arrayBuffer()
+        if hasattr(buffer, "__await__"):
+            buffer = await buffer
+        return bytes(bytearray(buffer))
 
 
 async def run_web(seed=42, extra_roots=None):

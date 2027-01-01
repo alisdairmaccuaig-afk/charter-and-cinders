@@ -99,21 +99,16 @@ def play_buttons(layout, zoom, touch_px):
 def title_image_placement(src_w, src_h, dst_w, dst_h):
     """Where to draw the 16:9 title picture.
 
-    Landscape shows the whole picture, with dark bars if the screen is a
-    different shape. Portrait fills the screen and crops equally from the
-    left and right, so the middle of the painting stays in view.
-    The result is (x, y, width, height) in screen pixels. x or y may be
-    negative when the picture is cropped.
+    The whole picture is fitted on screen, with dark bars if the screen is a
+    different shape. That keeps the Charter & Cinders wordmark visible in
+    both portrait and landscape.
+    The result is (x, y, width, height) in screen pixels.
     """
     src_w = max(1, float(src_w))
     src_h = max(1, float(src_h))
     dst_w = max(1, float(dst_w))
     dst_h = max(1, float(dst_h))
-    portrait = dst_h >= dst_w
-    if portrait:
-        scale = max(dst_w / src_w, dst_h / src_h)
-    else:
-        scale = min(dst_w / src_w, dst_h / src_h)
+    scale = min(dst_w / src_w, dst_h / src_h)
     draw_w = src_w * scale
     draw_h = src_h * scale
     return (dst_w - draw_w) / 2.0, (dst_h - draw_h) / 2.0, draw_w, draw_h

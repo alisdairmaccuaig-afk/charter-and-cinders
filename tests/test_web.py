@@ -112,13 +112,40 @@ def test_title_image_landscape_shows_whole_picture():
     assert x >= -0.01 and y >= -0.01
 
 
-def test_title_image_portrait_crops_the_centre():
+def test_title_image_portrait_keeps_the_wordmark_visible():
     x, y, w, h = title_image_placement(1280, 720, 390, 844)
-    # Portrait fills the height and crops the sides equally.
-    assert h >= 844 - 0.01
-    assert w > 390
-    assert abs(x - (390 - w) / 2) < 0.01
+    # Portrait letterboxes the whole picture so the title text stays on screen.
+    assert w <= 390 + 0.01
+    assert h <= 844 + 0.01
     assert abs((w / h) - (1280 / 720)) < 0.01
+    assert x >= -0.01 and y >= -0.01
+
+
+def test_settlement_badges_are_large_enough_to_see():
+    from charter_and_cinders.web_camera import (
+        settlement_badge_radius,
+        settlement_hit_radius,
+    )
+
+    for tile in (2, 8, 16):
+        diameter = settlement_badge_radius(tile, 48) * 2
+        assert 32 <= diameter <= 40
+        assert settlement_hit_radius(tile, 48) >= 24
+
+
+def test_overlapping_badges_pick_the_nearest_centre():
+    class Fake:
+        def __init__(self, sid):
+            self.id = sid
+
+    left = Fake(1)
+    right = Fake(2)
+    positions = {1: (5, 5), 2: (6, 5)}
+    # A tap closer to the right badge should not select the left one.
+    cx, cy = tile_centre(6, 5, 0, 0, 8)
+    hit = settlement_hit_radius(8, 48)
+    found = nearest_settlement([left, right], cx - 2, cy, positions, 0, 0, 8, hit)
+    assert found is right
 
 
 def test_title_buttons_are_large_and_tappable():

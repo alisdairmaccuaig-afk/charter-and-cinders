@@ -26,14 +26,16 @@ def _trade_line(settlement):
     return f"Trade: in {imported:,.0f}, out {exported:,.0f}"
 
 
-def top_groups(settlement, count=3):
-    """Largest races living in a settlement, as (name, population) pairs."""
+def top_groups(settlement, count=None):
+    """Races living in a settlement, largest first, as (name, population) pairs."""
     totals = {}
     for group in settlement.groups:
         name = RACE_BY_ID[group.race]["name"]
         totals[name] = totals.get(name, 0.0) + group.size
     ranked = sorted(totals.items(), key=lambda item: -item[1])
-    return [(name, int(round(size))) for name, size in ranked[:count]]
+    if count is not None:
+        ranked = ranked[:count]
+    return [(name, int(round(size))) for name, size in ranked]
 
 
 def world_settlement_tiles(settlements):

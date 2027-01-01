@@ -31,18 +31,35 @@ def assemble():
     ASSETS_DST.mkdir(parents=True, exist_ok=True)
     (ASSETS_DST / "audio").mkdir(exist_ok=True)
     (ASSETS_DST / "images").mkdir(exist_ok=True)
-    # Copy the title theme and title picture only when they have been supplied.
-    for folder in ("audio", "images"):
-        source = ASSETS_SRC / folder
-        if not source.is_dir():
-            continue
-        for path in source.iterdir():
+    # The title picture is needed for the first screen. Music stays outside the
+    # pygbag bundle and is fetched only after Tap to start.
+    image_src = ASSETS_SRC / "images"
+    if image_src.is_dir():
+        for path in image_src.iterdir():
             if path.is_file() and path.name != ".gitkeep":
-                shutil.copy2(path, ASSETS_DST / folder / path.name)
+                destination = ASSETS_DST / "images" / path.name
+                shutil.copy2(path, destination)
+                _shrink_title_image(destination)
+    # Drop any theme left from an earlier build so pygbag does not pack it.
+    audio_dst = ASSETS_DST / "audio"
+    if audio_dst.is_dir():
+        for path in audio_dst.glob("*.ogg"):
+            path.unlink()
 
 
 def build():
     assemble()
+    # Keep the published site files out of the pygbag archive.
+    cdn_live = WEB / "cdn"
+    cdn_stash = ROOT / "vendor" / "cdn"
+    if cdn_live.is_dir():
+        if cdn_stash.exists():
+            shutil.rmtree(cdn_stash)
+        shutil.move(str(cdn_live), str(cdn_stash))
+    for name in ("web.tar.gz", "web.apk", "title.ogg", "title-pygbag.ogg", "index.html", "favicon.png", "boot.js", "sw.js"):
+        path = WEB / name
+        if path.is_file():
+            path.unlink()
     template = WEB / "template.tmpl"
     command = [
         sys.executable, "-m", "pygbag",
@@ -65,8 +82,59 @@ def build():
     # Keep the playable site next to the pygbag entry point so it can be published.
     for name in ("index.html", "favicon.png", "web.apk", "web.tar.gz"):
         shutil.copy2(built / name, WEB / name)
+    _publish_sidecars(WEB)
+    _publish_sidecars(DIST)
     _add_link_preview(WEB / "index.html")
+    _add_link_preview(DIST / "index.html")
     print(f"Browser build written to {DIST}")
+
+
+def _shrink_title_image(path):
+    """Make a smaller web copy of the title picture. The artist file stays unchanged."""
+    if path.suffix.lower() not in {".jpg", ".jpeg"}:
+        return
+    try:
+        from PIL import Image
+    except ImportError:
+        return
+    image = Image.open(path).convert("RGB")
+    image.save(path, quality=72, optimize=True, progressive=True)
+
+
+def _publish_sidecars(folder):
+    """Copy the boot overlay, cache worker, music and self-hosted runtime."""
+    for source_name, dest_name in (("web_boot.js", "boot.js"), ("web_sw.js", "sw.js")):
+        source = ROOT / "scripts" / source_name
+        if source.is_file():
+            shutil.copy2(source, folder / dest_name)
+    theme = ASSETS_SRC / "audio" / "title.ogg"
+    if theme.is_file():
+        shutil.copy2(theme, folder / "title.ogg")
+    cdn_src = ROOT / "vendor" / "cdn"
+    if not cdn_src.is_dir():
+        cdn_src = WEB / "cdn"
+    cdn_dst = folder / "cdn"
+    if cdn_src.is_dir() and cdn_src.resolve() != cdn_dst.resolve():
+        if cdn_dst.exists():
+            shutil.rmtree(cdn_dst)
+        shutil.copytree(cdn_src, cdn_dst)
+    index = folder / "index.html"
+    if index.is_file():
+        _point_index_at_local_runtime(index)
+
+
+def _point_index_at_local_runtime(index_path):
+    """Load pygbag from this site, and show the boot overlay first."""
+    text = index_path.read_text(encoding="utf-8")
+    text = text.replace("https://pygame-web.github.io/cdn/0.9.3/", "cdn/0.9.3/")
+    text = text.replace('"cdn" : "cdn/0.9.3/"', '"cdn" : "cdn/0.9.3/"')
+    if "boot.js" not in text:
+        text = text.replace(
+            '<script src="cdn/0.9.3/pythons.js"',
+            '<script src="boot.js"></script>\n<script src="cdn/0.9.3/pythons.js"',
+            1,
+        )
+    index_path.write_text(text, encoding="utf-8")
 
 
 def _add_link_preview(index_path):

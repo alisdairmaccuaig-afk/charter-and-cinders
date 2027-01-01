@@ -40,6 +40,8 @@ testpaths = ["tests"]
 target-version = "py311"
 src = ["src", "tests"]
 line-length = 88
+# The self-hosted pygbag runtime is third-party code.
+extend-exclude = ["web/cdn", "vendor"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
