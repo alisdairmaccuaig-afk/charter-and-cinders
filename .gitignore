@@ -73,3 +73,9 @@ Thumbs.db
 
 # Generated game output
 output-images/
+
+# pygbag copies and build folders. The finished site is rebuilt with scripts/build_web.py.
+web/charter_and_cinders/
+web/assets/
+web/build/
+web-dist/

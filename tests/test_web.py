@@ -1,0 +1,164 @@
+"""Checks for the browser viewer's camera, layout and info text.
+
+These tests do not open a window. They cover the touch and camera maths
+that the pygame viewer uses.
+"""
+
+from charter_and_cinders.simulation import Simulation
+from charter_and_cinders.web_assets import find_title_audio, find_title_image
+from charter_and_cinders.web_camera import (
+    clamp_camera,
+    fit_tile_size,
+    is_tap,
+    nearest_settlement,
+    pan_camera,
+    pinch_tile_size,
+    screen_to_tile,
+    settlement_hit_radius,
+    tile_centre,
+    touch_target_px,
+    zoom_at,
+)
+from charter_and_cinders.web_info import panel_lines, top_groups, world_settlement_tiles
+from charter_and_cinders.web_layout import (
+    choose_layout,
+    hit_button,
+    play_buttons,
+    title_buttons,
+    title_image_placement,
+)
+
+
+def test_pan_moves_camera_against_the_drag():
+    cam_x, cam_y = pan_camera(40, 30, 10, -5, 100, 80, 400, 250, 2)
+    assert cam_x == 30
+    assert cam_y == 35
+
+
+def test_camera_centres_a_small_map():
+    cam_x, cam_y = clamp_camera(0, 0, 200, 100, 10, 10, 4)
+    assert cam_x == (40 - 200) / 2
+    assert cam_y == (40 - 100) / 2
+
+
+def test_pinch_apart_zooms_in():
+    assert pinch_tile_size(4, 50, 100, 1, 32) == 8
+    assert pinch_tile_size(4, 100, 50, 1, 32) == 2
+
+
+def test_zoom_keeps_the_anchor_tile():
+    cam_x, cam_y, tile = zoom_at(0, 0, 4, 8, 40, 20, 200, 100, 400, 250, 1, 32)
+    assert tile == 8
+    # The map pixel under the anchor should stay under the anchor.
+    assert abs((cam_x + 40) / 8 - (0 + 40) / 4) < 0.01
+    assert abs((cam_y + 20) / 8 - (0 + 20) / 4) < 0.01
+
+
+def test_screen_to_tile_and_tap_slop():
+    assert screen_to_tile(10, 10, 0, 0, 4, 400, 250) == (2, 2)
+    assert screen_to_tile(-1, 0, 0, 0, 4, 400, 250) is None
+    assert is_tap(10, 10, 14, 12, 12)
+    assert not is_tap(10, 10, 40, 10, 12)
+
+
+def test_touch_target_grows_when_the_canvas_is_scaled_down():
+    # A 1280 px framebuffer shown at 390 CSS px needs a larger framebuffer target.
+    target = touch_target_px(1280, 390)
+    assert target > 48
+    assert abs(target - 48 * 1280 / 390) < 0.01
+
+
+def test_tap_snaps_to_a_nearby_settlement():
+    class Fake:
+        def __init__(self, sid):
+            self.id = sid
+
+    settlement = Fake(1)
+    positions = {1: (5, 5)}
+    cx, cy = tile_centre(5, 5, 0, 0, 2)
+    hit = settlement_hit_radius(2, 48)
+    found = nearest_settlement([settlement], cx + 10, cy, positions, 0, 0, 2, hit)
+    assert found is settlement
+    missed = nearest_settlement([settlement], cx + hit + 5, cy, positions, 0, 0, 2, hit)
+    assert missed is None
+
+
+def test_portrait_and_landscape_layouts():
+    portrait = choose_layout(390, 844, 48)
+    landscape = choose_layout(844, 390, 48)
+    assert portrait["portrait"] is True
+    assert landscape["portrait"] is False
+    assert portrait["panel"][1] >= portrait["map"][3]
+    assert landscape["panel"][0] >= landscape["map"][2]
+    for layout in (portrait, landscape):
+        buttons = play_buttons(layout, "world", 48)
+        assert len(buttons) == 6
+        for button in buttons:
+            assert button["rect"][2] >= 40
+            assert button["rect"][3] >= 40
+        mute = layout["mute"]
+        assert mute[2] >= 48 and mute[3] >= 48
+        # Landscape mute stays on the map, left of the side panel.
+        if not layout["portrait"]:
+            assert mute[0] + mute[2] <= layout["map"][2]
+
+
+def test_title_image_landscape_shows_whole_picture():
+    x, y, w, h = title_image_placement(1280, 720, 844, 390)
+    # The whole 16:9 picture fits inside the landscape screen.
+    assert w <= 844 + 0.01
+    assert h <= 390 + 0.01
+    assert abs((w / h) - (1280 / 720)) < 0.01
+    assert x >= -0.01 and y >= -0.01
+
+
+def test_title_image_portrait_crops_the_centre():
+    x, y, w, h = title_image_placement(1280, 720, 390, 844)
+    # Portrait fills the height and crops the sides equally.
+    assert h >= 844 - 0.01
+    assert w > 390
+    assert abs(x - (390 - w) / 2) < 0.01
+    assert abs((w / h) - (1280 / 720)) < 0.01
+
+
+def test_title_buttons_are_large_and_tappable():
+    for width, height in ((390, 844), (844, 390)):
+        buttons = title_buttons(width, height, 48)
+        labels = [button["label"] for button in buttons]
+        assert labels == ["Tap to start", "New world"]
+        for button in buttons:
+            assert button["rect"][2] >= 48
+            assert button["rect"][3] >= 48
+            assert hit_button(buttons, button["rect"][0] + 4, button["rect"][1] + 4) == button["label"]
+
+
+def test_panel_shows_tile_and_settlement_groups():
+    sim = Simulation(42)
+    settlement = sim.settlements[0]
+    lines = panel_lines(sim, "world", settlement.x, settlement.y, settlement=settlement)
+    text = "\n".join(lines)
+    assert "Terrain:" in text
+    assert "Continent:" in text
+    assert settlement.name in text
+    assert settlement.tier_name in text
+    assert "Population:" in text
+    assert "Top groups:" in text
+    assert top_groups(settlement)
+    assert world_settlement_tiles(sim.settlements)[settlement.id] == (settlement.x, settlement.y)
+
+
+def test_missing_title_assets_return_none(tmp_path):
+    assert find_title_audio([tmp_path], include_defaults=False) is None
+    assert find_title_image([tmp_path], include_defaults=False) is None
+
+
+def test_supplied_title_assets_are_found():
+    audio = find_title_audio()
+    image = find_title_image()
+    assert audio is not None and audio.name == "title.ogg"
+    assert image is not None and image.name == "title.jpg"
+
+
+def test_fit_tile_size_stays_in_range():
+    size = fit_tile_size(390, 500, 400, 250, 1, 28)
+    assert 1 <= size <= 28
