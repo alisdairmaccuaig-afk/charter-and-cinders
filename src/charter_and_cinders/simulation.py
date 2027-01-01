@@ -387,6 +387,8 @@ class Simulation:
             # Happy, healthy groups grow a little faster, still inside the monthly cap.
             factor = 0.5 + 0.5 * (g.happiness / 100.0) + 0.25 * (g.health / 100.0 - 0.7)
             change = growth * max(0.2, min(1.15, factor)) if growth > 0 else growth
+            # Keep one settlement from collapsing or booming far ahead of the rest.
+            change = max(-MAX_DECLINE, min(MAX_GROWTH * 1.15, change))
             g.size = max(0.0, g.size * (1.0 + change))
             g.happiness = _clamp(_move_towards(g.happiness, target_happiness, 0.1))
             g.health = _clamp(_move_towards(g.health, target_health, 0.08))

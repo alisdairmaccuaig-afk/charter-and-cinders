@@ -432,22 +432,29 @@ def full_legend_entries():
 
 
 def draw_full_legend(console, viewer):
-    """F2 legend, drawn over the map."""
+    """F2 legend, drawn over the map. Names are kept in full."""
     entries = full_legend_entries()
-    width = 52
-    height = 26
-    left = MAP_LEFT + 3
+    width = 56
+    height = 28
+    left = MAP_LEFT + 1
     top = MAP_TOP + 2
     console.draw_frame(left, top, width, height, fg=HEADING, bg=TOOLTIP_BG)
     console.print(left + 2, top, " FULL LEGEND  [F2] ", fg=HEADING, bg=TOOLTIP_BG)
-    col_width = 24
+    col_width = 26
     for i, (symbol, name, colour) in enumerate(entries):
         col = 0 if i < 13 else 1
         row = i if i < 13 else i - 13
         x = left + 2 + col * col_width
         y = top + 2 + row
         console.print(x, y, symbol, fg=colour, bg=TOOLTIP_BG)
-        console.print(x + 2, y, clip(name, col_width - 3), fg=TEXT, bg=TOOLTIP_BG)
+        # Two columns of 26 leave 23 characters for the name. Long blocked
+        # names wrap onto the next row of that column when needed.
+        label = name
+        if len(label) > col_width - 3:
+            label = name.replace(" (Blocked)", "")
+            console.print(x + 2, y, clip(label, col_width - 3), fg=TEXT, bg=TOOLTIP_BG)
+        else:
+            console.print(x + 2, y, label, fg=TEXT, bg=TOOLTIP_BG)
     console.print(left + 2, top + height - 2, "F2 or Esc closes this legend.", fg=MUTED, bg=TOOLTIP_BG)
 
 
@@ -456,12 +463,12 @@ def draw_help(console):
         "HELP  [F1]",
         "",
         "Arrows/WASD     move the cursor",
-        "Shift+move      jump 10 tiles",
+        "Shift+move      jump about 10 cells",
         "Enter or Z      zoom in",
-        "X               zoom out",
+        "X or Esc        zoom out",
         "1 / 2 / 3       local / region / world",
         "Space or click  select a settlement",
-        "[  /  ]         previous / next settlement",
+        "[ and ]         previous / next place",
         "N               show or hide names",
         "V               next overlay",
         "P               Settlement / Tile tab",
@@ -471,15 +478,17 @@ def draw_help(console):
         "T / Shift+T     one month / one year",
         "F2              full legend",
         "F11             fullscreen",
+        "M               mute or unmute sound",
         "R               new world (asks first)",
-        "Q or Esc        menu, then quit",
+        "Q               quit (asks first)",
+        "Esc             close panels or zoom out",
         "",
         "F1 or Esc closes this help.",
     ]
-    width = 42
+    width = 46
     height = len(lines) + 2
-    left = MAP_LEFT + 8
-    top = MAP_TOP + 4
+    left = MAP_LEFT + 6
+    top = MAP_TOP + 3
     console.draw_frame(left, top, width, height, fg=HEADING, bg=TOOLTIP_BG)
     for i, line in enumerate(lines):
         colour = HEADING if i == 0 else TEXT
@@ -737,9 +746,9 @@ def _draw_cursor_footer(console, viewer):
 
 def draw_footer(console, viewer):
     if viewer.zoom == "local":
-        hints = "Arrows/WASD Move   X Region   V Overlay   Tab Panel   F1 Help   Esc Menu"
+        hints = "WASD Move  X Region  V Overlay  Tab Panel  F1 Help  M Mute  Esc Back"
     else:
-        hints = "Arrows/WASD Cursor  Space Select  Z/X Zoom  [ ] Settlements  V Overlay  F1 Help  Esc Menu"
+        hints = "WASD Move  Space Select  Z/X Zoom  [ ] Places  V Overlay  F1 Help  M Mute  Esc Back"
     console.print(1, FOOTER_ROW, clip(hints, WINDOW_COLUMNS - 2), fg=TEXT, bg=STATUS_BG)
 
 

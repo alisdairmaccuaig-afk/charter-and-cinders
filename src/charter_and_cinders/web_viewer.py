@@ -81,38 +81,36 @@ def _terrain_surface(terrain, river):
 
 
 class TitleAudio:
-    """Plays the title theme when the file exists, and stays quiet otherwise."""
+    """Browser wrapper around the shared music API.
+
+    The desktop viewer uses the same play_music("title") call. The browser
+    waits until Tap to start, and stays silent if the theme cannot play.
+    """
 
     def __init__(self, extra_roots=None):
-        self.path = find_title_audio(extra_roots)
+        self.extra_roots = extra_roots or []
+        self.path = find_title_audio(self.extra_roots)
         self.muted = False
-        self.ready = False
 
     def play(self):
-        """Start the theme after the tap-to-start gesture. Missing files are ignored."""
-        if self.path is None:
-            return
+        """Start the title theme. Missing files and mixer errors are ignored."""
         try:
-            if not pygame.mixer.get_init():
-                pygame.mixer.init()
-            self.ready = pygame.mixer.get_init() is not None
-            if not self.ready:
-                return
-            pygame.mixer.music.load(str(self.path))
-            pygame.mixer.music.set_volume(0.0 if self.muted else 0.7)
-            pygame.mixer.music.play(-1)
-        except (pygame.error, AttributeError, OSError):
-            # A missing or unreadable theme must not stop the game.
-            self.path = None
-            self.ready = False
+            from charter_and_cinders import audio
+            if self.path is not None:
+                audio.add_audio_dir(self.path.parent)
+            audio.play_music("title")
+            self.muted = audio.is_muted()
+        except Exception:
+            return
 
     def toggle_mute(self):
-        self.muted = not self.muted
-        if self.ready:
-            try:
-                pygame.mixer.music.set_volume(0.0 if self.muted else 0.7)
-            except (pygame.error, AttributeError):
-                self.ready = False
+        try:
+            from charter_and_cinders import audio
+            self.muted = audio.toggle_mute()
+            if not self.muted:
+                audio.play_music("title")
+        except Exception:
+            self.muted = not self.muted
         return self.muted
 
 
@@ -968,9 +966,13 @@ class WebGame:
             response = await self._browser_fetch("title.ogg")
             if not response:
                 return
-            target = Path("/tmp/title.ogg")
+            folder = Path("/tmp/charter-audio")
+            folder.mkdir(parents=True, exist_ok=True)
+            target = folder / "title.ogg"
             target.write_bytes(response)
             self.audio.path = target
+            from charter_and_cinders import audio
+            audio.add_audio_dir(folder)
         except Exception as exc:
             print("title theme fetch:", exc)
 

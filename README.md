@@ -20,7 +20,7 @@ The current build covers step 1 (world map) and step 2 (settlements and populati
 - Python 3.11 or newer
 - `pip` and the standard library `venv` module
 
-Runtime libraries: `tcod` (the game window), `numpy` (fast map calculations) and `pillow` (saving PNG pictures). Development tools are `pytest` and `ruff`.
+Runtime libraries: `tcod` (the game window), `numpy` (fast map calculations) and `pillow` (saving PNG pictures and fitting the font). Optional sound uses `pygame-ce`. Development tools are `pytest` and `ruff`.
 
 ## Setup
 
@@ -42,6 +42,12 @@ Install the package in editable mode, including development tools:
 
 ```bash
 pip install -e ".[dev]"
+```
+
+For music and sound effects as well:
+
+```bash
+pip install -e ".[dev,audio]"
 ```
 
 ## Run the game
@@ -168,10 +174,11 @@ ruff check .
 | F2 | Full legend |
 | F11 | Fullscreen |
 | Esc | Close a popup, leave panel focus, or zoom out. It does not quit. |
+| M | Mute or unmute music and sound effects |
 | R | Make a new world (asks first) |
 | Q | Quit (asks first) |
 
-The window uses a **96 x 54** grid of square **20 x 20** cells, which is **1920 x 1080** at full size. It keeps the bundled DejaVu Sans Mono font. On a larger screen the picture scales up; on a smaller screen it scales down so nothing is cut off. F11 switches to fullscreen.
+The window uses a **96 x 54** grid of square **20 x 20** cells, which is **1920 x 1080** at full size. The bundled DejaVu Sans Mono font is drawn to fill each cell, so the letters stay readable at 1080p. On a larger screen the picture scales up; on a smaller screen it scales down so nothing is cut off. F11 switches to fullscreen. Mouse clicks and the wheel use tile coordinates converted from pixels.
 
 The world view fits the whole 400 x 250 map into the viewport by combining tiles. The region and local views still show one tile per cell and scroll to follow the cursor.
 
@@ -183,7 +190,7 @@ On the region view, settlements show their names. Hover a glyph or name, or move
 
 - Places **settlements** on the map: **Hamlet, Village, Town, City and Capital**. They go on good land: farmland and grassland are best, and rivers, coasts and lakes are a bonus. Nothing is placed on water or on the impassable wastelands, and settlements keep a minimum distance from each other. Developed continents get more and bigger settlements, with towns, cities and 1 or 2 capitals each. Tribal continents are mostly hamlets and villages, with at most one town. Each settlement gets a made-up name.
 - Gives every settlement **population groups**. A group is a number of people who share a race, subrace, profession and social class, for example "120 Goatfeet Halfling farmers, peasants". Each group also has wealth, happiness (0 to 100), faith and health.
-  - **Races**: Human, Elf, Dwarf, Halfling, Gnome, Kobold, Goblin and Orc. Dragons exist in the data but are rare and don't live in settlements yet. Each continent has its own mix of races, and races prefer certain terrain (dwarves like hills and mountains, elves like woods).
+  - **Races**: Human, Elf, Dwarf, Halfling, Gnome, Kobold, Goblin and Orc. Dragons exist in the data but are rare and don't live in settlements yet. Each continent has its own mix of races, and races prefer certain terrain (dwarves like hills and mountains, elves like woods). Hills and mountains are good settlement sites, and extra mining holds are placed there so most dwarves live on high ground.
   - **Professions** come from the skill list, and depend on the land around the settlement: coasts and rivers bring fishermen, hills bring miners, farmland brings farmers.
   - **Social classes**: slave, peasant, burgher and noble. Most people are peasants or slaves; bigger settlements have more burghers and nobles.
 - Runs a **monthly simulation**. Farmers, fishermen and hunters produce food and everyone eats. Polar and coastal places lean on fishing and hunting. Each race works its home terrain without a penalty; dwarves in hills and mountains also sell ore and stone for food. Each settlement has a **carrying capacity** from the surrounding land, and growth slows as that limit is approached. Surplus settlements send food to hungry neighbours, mainly along rivers. Hungry people move to a nearby settlement with spare food before they starve. A shortage still lowers happiness and health. People slowly change profession towards what is needed. Settlements move up or down a tier when they cross a population threshold. A capital stays a capital unless it shrinks below the city threshold. The game starts in January 1000. Tunables live in `data/simulation.json`. Later steps can raise carrying capacity with roads, canals and land reclamation.
@@ -202,6 +209,7 @@ The tier symbols and colours come from the Lead Artist and are stored in the pac
 ```text
 .
 ├── assets/                          # Title picture, title theme and credits
+├── assets/audio/                    # Music and sound effects (OGG; see the README there)
 ├── main.py                          # Root shim for `python main.py`
 ├── web/                             # Browser entry point for pygbag
 ├── scripts/build_web.py             # Builds the browser version
@@ -213,6 +221,7 @@ The tier symbols and colours come from the Lead Artist and are stored in the pac
 │   ├── region.py                    # Region and local views
 │   ├── noise.py                     # Noise functions
 │   ├── viewer.py                    # Interactive window
+│   ├── audio.py                     # Optional music and sound effects
 │   ├── settlement_ui.py             # Settlement panel, tooltips, overlays and legends
 │   ├── export.py                    # PNG export
 │   ├── settlements.py               # Settlement placement
@@ -233,6 +242,7 @@ The tier symbols and colours come from the Lead Artist and are stored in the pac
 | `region.py` | `generate_region()` makes a 100 x 100 region from the world. `generate_local()` is the placeholder for the local view. |
 | `noise.py` | The noise functions that make natural-looking shapes. |
 | `viewer.py` | The interactive window and controls (using tcod). |
+| `audio.py` | Optional looping music and named sound effects. Silent if audio is missing. |
 | `settlement_ui.py` | Settlement labels, tooltips, the pinned panel, overlays and legends. |
 | `web_viewer.py` | The pygame viewer used by the browser build. |
 | `export.py` | Draws the PNG pictures with a legend. |
@@ -242,6 +252,7 @@ The tier symbols and colours come from the Lead Artist and are stored in the pac
 | `tests/test_step1.py` | Checks 7 continents, all terrain types, repeatable results, river endings, region rivers, command-line errors, the 96 x 54 window and scaling. |
 | `tests/test_step2.py` | Checks step 2: repeatable results, placement rules, the 120-month run, races, characters, tooltips, pinned selection and group paging. |
 | `tests/test_population_balance.py` | Checks multi-decade growth, continent and race bounds, and tribal tiers. |
+| `tests/test_round3_fixes.py` | Checks mouse conversion, dwarf homes, fast movement, type, Esc, swings and audio. |
 | `docs/screenshots/` | Headless pictures of the world view and the region view with a settlement pinned.
 | `data/terrain.json` | Every terrain's name, colour, map symbol, whether it is passable and its movement cost. |
 | `data/continents.json` | The outlines of the 7 continents and the pieces used to make their names. |
@@ -261,6 +272,10 @@ The `World` object keeps one grid per feature (`terrain`, `continent`, `elevatio
 ## Step 3
 
 Step 3 will add **empires, rulers, monarch power and collapse meters**.
+
+## Audio
+
+Sound is optional. Install `pip install -e ".[audio]"` and put OGG files in `assets/audio/`. Three looping themes are registered by name: `title`, `war` and `industry`. The viewer plays `title` on the world view (`title.ogg` or `title_theme.ogg`). Later steps can call `play_music("war")` for the wartime march (`war_theme.ogg`) or `play_music("industry")` for the peacetime building waltz (`industry_theme.ogg`). A swap fades the old theme out and the new one in. **M** mutes. Sound effects live in `assets/audio/sfx/` and play with `play_sfx("click")`. If pygame-ce is missing, or the computer has no sound device, the game stays silent. Do not commit large WAV masters. Details for the audio team are in `assets/audio/README.md`.
 
 ## Contributing
 

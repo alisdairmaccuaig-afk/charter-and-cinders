@@ -19,9 +19,9 @@
   "away_terrain_factor": 0.92,
   "cold_adapted_bonus": 1.08,
   "minimum_food_share": 0.42,
-  "max_monthly_growth": 0.00072,
-  "max_monthly_decline": 0.004,
-  "decline_from_shortage": 0.012,
+  "max_monthly_growth": 0.00088,
+  "max_monthly_decline": 0.0050,
+  "decline_from_shortage": 0.014,
   "change_speed": 0.03,
   "hungry_change_speed": 0.06,
   "smallest_group": 1.0,
@@ -33,8 +33,8 @@
     "steppe": 4500,
     "woods": 6500,
     "taiga": 3800,
-    "hills": 5200,
-    "mountains": 3600,
+    "hills": 8600,
+    "mountains": 6400,
     "polar": 2800,
     "desert": 1800,
     "coastal_desert": 2600,
@@ -52,7 +52,7 @@
   },
   "migration": {
     "hunger_threshold": 0.94,
-    "max_share": 0.035,
+    "max_share": 0.026,
     "range": 22
   },
   "food_quality": {
@@ -73,8 +73,8 @@
     "hunt_taiga": 0.8,
     "hunt_polar": 0.7,
     "hunt_open": 0.42,
-    "hunt_hills": 0.4,
-    "hunt_mountains": 0.28,
+    "hunt_hills": 0.58,
+    "hunt_mountains": 0.42,
     "hunt_coast": 0.22
   }
 }

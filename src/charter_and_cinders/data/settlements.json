@@ -22,7 +22,7 @@
     {
       "id": "village",
       "name": "Village",
-      "min_population": 300,
+      "min_population": 350,
       "symbol": "o",
       "colour": [
         225,

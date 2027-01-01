@@ -215,7 +215,10 @@ def generate_region(world, region_x, region_y):
     terrain[~region_land] = T["ocean"]
     new_land = region_land & ((parent == T["ocean"]) | (parent == T["lake"]))
     if new_land.any():
-        nearest = _nearest(crop(nearest_land_terrain(world.terrain, world.is_land())),
+        # Cache the world-wide nearest-land terrain: it is the same for every region.
+        if getattr(world, "_nearest_land_terrain", None) is None:
+            world._nearest_land_terrain = nearest_land_terrain(world.terrain, world.is_land())
+        nearest = _nearest(crop(world._nearest_land_terrain),
                            factor, out_h, out_w, off_y, off_x)
         terrain[new_land] = nearest[new_land]
 

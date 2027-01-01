@@ -38,11 +38,11 @@ TERRAIN_SUITABILITY = {
     "woods": 0.6,
     "savannah": 0.55,
     "steppe": 0.45,
-    "hills": 0.45,
+    "hills": 0.72,
     "taiga": 0.35,
     "coastal_desert": 0.25,
     "desert": 0.15,
-    "mountains": 0.15,
+    "mountains": 0.55,
     "polar": 0.12,
     # Water and the impassable wastelands can never hold a settlement.
     "ocean": 0.0,
@@ -250,7 +250,14 @@ def place_settlements(world):
                 if (y, x) not in placed and not _too_close(y, x, placed, MINIMUM_SPACING):
                     placed.append((y, x))
 
+        # Extra dwarf holds on hills and mountains, so high ground is lived in
+        # even when farmland still wins most of the ordinary sites.
+        placed = _add_dwarf_holds(world, c["id"], score, placed, rng)
+
         tiers = _choose_tiers(kind, len(placed), rng)
+        # Large tiers go to the better-fed sites. Hills can hold a town, but
+        # capitals and cities stay on farmland and grassland when those exist.
+        placed, tiers = _assign_tiers_by_land(world, placed, tiers)
         for (y, x), tier in zip(placed, tiers):
             s = Settlement(
                 id=len(settlements),
@@ -268,6 +275,64 @@ def place_settlements(world):
     from charter_and_cinders.population import populate_settlements
     populate_settlements(world, settlements, rng)
     return settlements
+
+
+def _add_dwarf_holds(world, continent_id, score, placed, rng):
+    """Place a few extra mining settlements on hills and mountains.
+
+    Holds keep the usual spacing. They are hamlets or villages later, because
+    they are added after the best farmland sites have already been chosen.
+    """
+    hills = world.terrain == TERRAIN_INDEX["hills"]
+    mountains = world.terrain == TERRAIN_INDEX["mountains"]
+    high = (world.continent == continent_id) & (hills | mountains) & (score > 0)
+    ys, xs = np.nonzero(high)
+    if len(ys) == 0:
+        return placed
+    already = sum(
+        1 for y, x in placed
+        if world.terrain[y, x] in (TERRAIN_INDEX["hills"], TERRAIN_INDEX["mountains"])
+    )
+    # Two holds per continent, plus one more when the high ground is wide.
+    wanted = 2 + int((hills | mountains)[world.continent == continent_id].sum() >= 400)
+    need = max(0, wanted - already)
+    if need <= 0:
+        return placed
+    order = np.argsort(-(score[ys, xs] + rng.uniform(0, 0.05, len(ys))), kind="stable")
+    extra = list(placed)
+    added = 0
+    for i in order:
+        if added >= need:
+            break
+        y, x = int(ys[i]), int(xs[i])
+        if (y, x) in extra:
+            continue
+        if not _too_close(y, x, extra, MINIMUM_SPACING):
+            extra.append((y, x))
+            added += 1
+    return extra
+
+
+def _assign_tiers_by_land(world, placed, tiers):
+    """Give the largest tiers to the most farmable sites.
+
+    Hills and mountains still receive settlements, but a capital or city on
+    cold high ground tends to starve. Those large tiers prefer farmland and
+    grassland, then other lowlands, then high ground.
+    """
+    def land_rank(yx):
+        y, x = yx
+        terrain = int(world.terrain[y, x])
+        if terrain == TERRAIN_INDEX["farmland"]:
+            return 0
+        if terrain == TERRAIN_INDEX["grassland"]:
+            return 1
+        if terrain in (TERRAIN_INDEX["hills"], TERRAIN_INDEX["mountains"]):
+            return 3
+        return 2
+
+    ranked = sorted(placed, key=land_rank)
+    return ranked, tiers
 
 
 def _choose_tiers(kind, count, rng):

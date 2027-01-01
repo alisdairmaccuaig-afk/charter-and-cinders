@@ -19,6 +19,9 @@ dev = [
     "pytest>=8.0",
     "ruff>=0.6",
 ]
+audio = [
+    "pygame-ce>=2.4",
+]
 web = [
     "pygame-ce>=2.5",
     "pygbag>=0.9.3",

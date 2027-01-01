@@ -7,6 +7,9 @@ Zoom levels:
 
 The window is a 96 x 54 grid of 20 x 20 pixel cells (1920 x 1080).
 It scales to the display and never draws outside that grid.
+
+Mouse events are converted from pixels to tiles with Context.convert_event.
+The old event.tile field is unused: tcod 21 leaves it empty.
 """
 
 import os
@@ -16,7 +19,9 @@ from importlib.resources import files
 import numpy as np
 import tcod
 import tcod.event
+from PIL import Image, ImageDraw, ImageFont
 
+from charter_and_cinders import audio
 from charter_and_cinders.region import (
     generate_local,
     generate_region,
@@ -253,9 +258,9 @@ class Viewer:
         """On the world view, each step moves one aggregated cell."""
         cx = world_cell_of_tile(self.wx, self.world.width, WORLD_VIEW_WIDTH)
         cy = world_cell_of_tile(self.wy, self.world.height, WORLD_VIEW_HEIGHT)
-        # Shift-move still jumps several cells.
-        step_x = 1 if abs(dx) <= 1 else max(1, abs(dx) // 10)
-        step_y = 1 if abs(dy) <= 1 else max(1, abs(dy) // 10)
+        # Shift-move jumps FAST_STEP cells. A normal step is one cell.
+        step_x = 1 if abs(dx) <= 1 else abs(dx)
+        step_y = 1 if abs(dy) <= 1 else abs(dy)
         cx = int(np.clip(cx + (step_x if dx > 0 else -step_x if dx < 0 else 0), 0, WORLD_VIEW_WIDTH - 1))
         cy = int(np.clip(cy + (step_y if dy > 0 else -step_y if dy < 0 else 0), 0, WORLD_VIEW_HEIGHT - 1))
         self.wx = world_tile_of_cell(cx, self.world.width, WORLD_VIEW_WIDTH)
@@ -777,16 +782,78 @@ FALLBACK_FONTS = [
 ]
 
 
-def load_tileset(tile_size=TILE_SIZE):
-    """Load the bundled font, or another monospace font if it is missing."""
+def _font_path():
+    """Bundled DejaVu Sans Mono, or a system monospace font if it is missing."""
     if os.path.exists(FONT_PATH):
-        return tcod.tileset.load_truetype_font(FONT_PATH, tile_size, tile_size)
+        return FONT_PATH, False
     for path in FALLBACK_FONTS:
         if os.path.exists(path):
             print(f"Warning: the font {FONT_PATH} is missing, using {path} instead.")
-            return tcod.tileset.load_truetype_font(path, tile_size, tile_size)
+            return path, True
     raise SystemExit(f"Cannot open the game window: the font file {FONT_PATH} is missing. "
                      "Please restore the fonts/ folder.")
+
+
+def _fitted_tileset(font_path, tile_size):
+    """Build a square tileset whose glyphs fill each cell.
+
+    tcod's TrueType loader draws DejaVu Sans Mono smaller than the 20 x 20
+    cell, which leaves wide gaps and makes the 1080p window hard to read.
+    We draw the same font with Pillow, then stretch each monospace cell so
+    the letter fills the square tile, with a one-pixel margin.
+    """
+    font_size = max(8, int(round(tile_size * 1.35)))
+    font = ImageFont.truetype(font_path, font_size)
+    ascent, descent = font.getmetrics()
+    line_h = max(1, ascent + descent)
+    advance = max(1, int(round(font.getlength("M"))))
+    tileset = tcod.tileset.Tileset(tile_size, tile_size)
+    # Latin-1 covers the panel text; the extras are map and box-drawing glyphs.
+    characters = [chr(code) for code in range(32, 256)]
+    characters += list("∙☼Ω…─│┌┐└┘┬┴├┤┼")
+    inner = max(1, tile_size - 2)
+    for character in characters:
+        source = Image.new("L", (advance, line_h), 0)
+        draw = ImageDraw.Draw(source)
+        try:
+            draw.text((0, 0), character, font=font, fill=255)
+        except Exception:
+            continue
+        fitted = source.resize((inner, inner), Image.Resampling.LANCZOS)
+        cell = Image.new("L", (tile_size, tile_size), 0)
+        cell.paste(fitted, (1, 1))
+        alpha = np.array(cell, dtype=np.uint8)
+        rgba = np.zeros((tile_size, tile_size, 4), dtype=np.uint8)
+        rgba[:, :, 0:3] = 255
+        rgba[:, :, 3] = alpha
+        tileset[ord(character)] = rgba
+    return tileset
+
+
+def load_tileset(tile_size=TILE_SIZE):
+    """Load the bundled font, fitted to the square cell size."""
+    font_path, _fallback = _font_path()
+    try:
+        return _fitted_tileset(font_path, tile_size)
+    except Exception:
+        # If Pillow cannot draw the font, fall back to tcod's own loader.
+        return tcod.tileset.load_truetype_font(font_path, tile_size, tile_size)
+
+
+def mouse_cell(event):
+    """Console cell under the mouse, after Context.convert_event.
+
+    tcod 21 no longer fills the old event.tile field (it stays None, and
+    MouseWheel never had one). After conversion, position is in tiles, so
+    integer_position is the cell the player pointed at.
+    """
+    integer = getattr(event, "integer_position", None)
+    if integer is not None:
+        return int(integer.x), int(integer.y)
+    position = getattr(event, "position", None)
+    if position is None:
+        return None
+    return int(position[0]), int(position[1])
 
 
 def desktop_usable_size():
@@ -827,6 +894,8 @@ def run_viewer(seed=0, max_frames=None, keys_for_test=None):
     viewer = Viewer(seed)
     tileset = load_tileset()
     window_w, window_h = starting_window_size()
+    audio.init_audio()
+    audio.play_music("title")
 
     keys = tcod.event.KeySym
     moves = {
@@ -855,6 +924,7 @@ def run_viewer(seed=0, max_frames=None, keys_for_test=None):
             for event in events:
                 event = context.convert_event(event)
                 running = _handle_event(viewer, context, event, keys, moves) and running
+    audio.shutdown_audio()
     return viewer
 
 
@@ -865,12 +935,12 @@ def _handle_event(viewer, context, event, keys, moves):
         return True
     if isinstance(event, tcod.event.MouseMotion):
         viewer.last_input = "mouse"
-        tile = getattr(event, "tile", None)
-        if tile is None:
+        cell = mouse_cell(event)
+        if cell is None:
             viewer.mouse_map = None
             viewer._hide_tooltip()
             return True
-        x, y = int(tile.x), int(tile.y)
+        x, y = cell
         if viewer._on_map(x, y) and not viewer._modal_open():
             viewer.mouse_map = (x, y)
         else:
@@ -878,13 +948,13 @@ def _handle_event(viewer, context, event, keys, moves):
             viewer._hide_tooltip()
         return True
     if isinstance(event, tcod.event.MouseButtonDown) and event.button == tcod.event.MouseButton.LEFT:
-        tile = getattr(event, "tile", None)
-        if tile is not None:
-            viewer.handle_map_click(int(tile.x), int(tile.y))
+        cell = mouse_cell(event)
+        if cell is not None:
+            viewer.handle_map_click(*cell)
         return True
     if isinstance(event, tcod.event.MouseWheel):
-        tile = getattr(event, "tile", None)
-        if tile is not None and int(tile.x) >= 58:
+        cell = mouse_cell(event)
+        if cell is not None and cell[0] >= 58:
             viewer.change_group_page(-1 if event.y > 0 else 1)
         return True
     if not isinstance(event, tcod.event.KeyDown):
@@ -955,6 +1025,12 @@ def _handle_event(viewer, context, event, keys, moves):
         return True
     if key == keys.L:
         viewer.add_log("The message log keeps the latest events.")
+        return True
+    if key == keys.M:
+        muted = audio.toggle_mute()
+        viewer.add_log("Sound muted." if muted else "Sound on.")
+        if not muted:
+            audio.play_music("title")
         return True
 
     if viewer.panel_focus == "panel":

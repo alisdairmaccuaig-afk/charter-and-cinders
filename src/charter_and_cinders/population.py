@@ -32,7 +32,7 @@ SOCIAL_CLASSES = ["slave", "peasant", "burgher", "noble"]
 # Starting population range for each tier: (smallest, largest).
 START_POPULATION = {
     "hamlet": (60, 280),
-    "village": (320, 1400),
+    "village": (360, 1400),
     "town": (1600, 5600),
     "city": (6200, 11500),
     "capital": (12500, 22000),
@@ -131,13 +131,26 @@ def race_mixes(world, rng):
 
 
 def local_race_shares(world, settlement, mix):
-    """Adjust a continent's race mix for the terrain right around a settlement."""
+    """Adjust a continent's race mix for the terrain right around a settlement.
+
+    Dwarves are pulled strongly towards hills and mountains, and kept scarce
+    on farmland, so their home terrain actually decides where they live.
+    """
     around = settlement.surroundings
+    high = around.get("hills", 0.0) + around.get("mountains", 0.0)
+    tile = around.get("terrain")
+    dwarf_home = tile in ("hills", "mountains") or high >= 0.28
     shares = {}
     for race_id, share in mix.items():
         prefs = RACE_BY_ID[race_id]["terrain"]
         fit = sum(around.get(t, 0.0) * v for t, v in prefs.items())
-        shares[race_id] = share * (0.2 + fit)
+        if race_id == "dwarf":
+            if dwarf_home:
+                shares[race_id] = share * (2.4 + 3.0 * fit + 2.0 * high)
+            else:
+                shares[race_id] = share * (0.03 + 0.25 * fit)
+        else:
+            shares[race_id] = share * (0.2 + fit)
     total = sum(shares.values())
     return {k: v / total for k, v in shares.items()}
 
@@ -178,6 +191,10 @@ def profession_demand(settlement):
             weight *= 3.0  # most people in a medieval world grow or catch food
         if p["specialist"]:
             weight *= 0.08 + 0.25 * tier_level  # specialists gather in towns and cities
+        # Hill and mountain settlements lean on mining and masonry.
+        high = around.get("hills", 0.0) + around.get("mountains", 0.0)
+        if p["id"] in ("miner", "mason") and high >= 0.25:
+            weight *= 1.8 + high
         demand[p["id"]] = weight
     return demand
 
@@ -280,6 +297,10 @@ def ensure_food_workers(settlement):
     if population <= 0:
         return
     minimum = SIMULATION_DATA["minimum_food_share"] * population
+    farmland = settlement.surroundings.get("farmland", 0.0) + settlement.surroundings.get("grassland", 0.0)
+    # Poor farmland needs more hunters or fishers, especially on hills and in the cold.
+    if farmland < 0.20:
+        minimum = max(minimum, 0.55 * population)
     food = sum(g.size for g in settlement.groups if g.profession in FOOD_PROFESSIONS)
     shortage = minimum - food
     if shortage <= 0:

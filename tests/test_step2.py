@@ -182,16 +182,31 @@ def test_speed_and_cli():
     assert check_speed_and_cli()
 
 
+def _city_and_hamlet_in_same_region(settlements):
+    """A town-or-larger settlement and a hamlet that share one region."""
+    by_region = {}
+    for settlement in settlements:
+        key = (settlement.x // 10, settlement.y // 10)
+        by_region.setdefault(key, []).append(settlement)
+    for group in by_region.values():
+        cities = [s for s in group if s.tier in ("city", "capital", "town")]
+        hamlets = [s for s in group if s.tier == "hamlet"]
+        if cities and hamlets:
+            city = max(cities, key=lambda s: s.population)
+            hamlet = min(hamlets, key=lambda s: s.population)
+            return city, hamlet
+    raise AssertionError("seed 42 has no region with both a town and a hamlet")
+
+
 def _region_viewer_with_falingcaster():
-    """Seed 42, region 10, 6, with Falingcaster pinned."""
+    """Seed 42, with a town or city pinned and a hamlet in the same region."""
     import tcod
 
     from charter_and_cinders.settlement_ui import settlement_region_pos
     from charter_and_cinders.viewer import WINDOW_COLUMNS, WINDOW_ROWS, Viewer
 
     viewer = Viewer(42)
-    faling = next(s for s in viewer.sim.settlements if s.name == "Falingcaster")
-    white = next(s for s in viewer.sim.settlements if s.name == "Whiterwick")
+    faling, white = _city_and_hamlet_in_same_region(viewer.sim.settlements)
     viewer.wx, viewer.wy = faling.x, faling.y
     viewer.zoom_in()
     viewer.select_settlement(faling)
@@ -210,9 +225,9 @@ def test_tooltip_text_for_whiterwick():
     from charter_and_cinders.simulation import Simulation
 
     sim = Simulation(42)
-    hamlet = next(s for s in sim.settlements if s.name == "Whiterwick")
+    _city, hamlet = _city_and_hamlet_in_same_region(sim.settlements)
     lines = tooltip_lines(hamlet)
-    assert lines[0].endswith(f"Whiterwick - {hamlet.tier_name}")
+    assert lines[0].endswith(f"{hamlet.name} - {hamlet.tier_name}")
     assert f"Population: {int(round(hamlet.population)):,}" in lines[1]
     if hamlet.food_balance > 0:
         assert lines[2].startswith("+ Food surplus:")
@@ -238,7 +253,7 @@ def test_hover_does_not_change_selection():
     viewer.update_hover(now=1.0)
     assert viewer.selected_settlement_id == faling.id
     assert viewer.tooltip_id == white.id
-    assert any("Whiterwick" in line for line in viewer.tooltip_text())
+    assert any(white.name in line for line in viewer.tooltip_text())
 
 
 def test_clicking_a_label_selects_that_settlement():
@@ -322,8 +337,8 @@ def test_overlays_distinguish_tiers_without_colour():
     for overlay in ("terrain", "food", "population"):
         city = overlay_label(faling, overlay, show_name=True)
         hamlet = overlay_label(white, overlay, show_name=True)
-        assert "Falingcaster" in city
-        assert "Whiterwick" in hamlet
+        assert faling.name in city
+        assert white.name in hamlet
         if overlay == "food":
             assert food_mark(faling.food_balance) in city
             assert food_mark(white.food_balance) in hamlet
@@ -342,7 +357,7 @@ def test_panel_and_tooltip_stay_inside_their_areas():
     for y in range(1, 47):
         assert chr(int(console.ch[y, 58])) == "│"
     name = "".join(chr(int(console.ch[2, x])) for x in range(60, 96))
-    assert "Falingcaster" in name
+    assert faling.name in name
     # Tooltip, if shown, stays on the map.
     if viewer.tooltip_id is not None:
         from charter_and_cinders.settlement_ui import (
@@ -389,7 +404,7 @@ def test_keyboard_cursor_shows_the_same_tooltip():
     viewer.last_input = "keyboard"
     viewer.draw(console)
     assert viewer.tooltip_id == white.id
-    assert viewer.tooltip_text()[0].endswith("Whiterwick - Hamlet")
+    assert viewer.tooltip_text()[0].endswith(f"{white.name} - Hamlet")
 
 
 def main():
