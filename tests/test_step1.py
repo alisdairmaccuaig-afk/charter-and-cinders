@@ -303,6 +303,16 @@ def check_no_stray_grassland():
         stray = 0
         for ry in range(rows):
             for rx in range(columns):
+                y0, x0 = ry * 10, rx * 10
+                y1, x1 = min(world.height, y0 + 10), min(world.width, x0 + 10)
+                region_land = land[y0:y1, x0:x1]
+                # Ocean-only blocks cannot fail this check. Land that already
+                # sits next to grassland is allowed to stay grassland, so those
+                # regions do not need generating either.
+                if not region_land.any():
+                    continue
+                if np.all(near[y0:y1, x0:x1] | ~region_land):
+                    continue
                 region = generate_region(world, rx, ry)
                 h, w = region.terrain.shape
                 yy, xx = np.mgrid[0:h, 0:w]
@@ -412,7 +422,8 @@ def test_layout_console_is_96_by_54():
     footer = "".join(chr(int(console.ch[53, x])) for x in range(WINDOW_COLUMNS))
     assert "WORLD" in status
     assert "Overlay:" in status
-    assert "Arrows/WASD" in footer
+    assert "WASD" in footer
+    assert "Esc Back" in footer
     # The side panel divider sits in column 58 on the map rows.
     assert chr(int(console.ch[1, 58])) == "│"
 
