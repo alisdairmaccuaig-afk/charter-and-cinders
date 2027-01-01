@@ -238,8 +238,8 @@ def check_viewer_window():
         with original(**kwargs) as context:
             real_present = context.present
 
-            def present(console):
-                real_present(console)
+            def present(console, **present_kwargs):
+                real_present(console, **present_kwargs)
                 tileset = kwargs.get("tileset")
                 sizes.append((tuple(context.sdl_window.size), tileset.tile_width, tileset.tile_height))
                 raise StopIteration
@@ -388,6 +388,66 @@ def test_no_stray_grassland():
 
 def test_missing_font():
     assert check_missing_font()
+
+
+def test_layout_console_is_96_by_54():
+    """The new window layout is a fixed 96 x 54 console."""
+    import tcod
+
+    from charter_and_cinders.viewer import (
+        TILE_SIZE,
+        WINDOW_COLUMNS,
+        WINDOW_ROWS,
+        Viewer,
+    )
+
+    assert WINDOW_COLUMNS == 96
+    assert WINDOW_ROWS == 54
+    assert TILE_SIZE == 20
+    viewer = Viewer(42)
+    console = tcod.console.Console(WINDOW_COLUMNS, WINDOW_ROWS)
+    viewer.draw(console)
+    # Row 0 is the status bar, row 53 is the control hints.
+    status = "".join(chr(int(console.ch[0, x])) for x in range(WINDOW_COLUMNS))
+    footer = "".join(chr(int(console.ch[53, x])) for x in range(WINDOW_COLUMNS))
+    assert "WORLD" in status
+    assert "Overlay:" in status
+    assert "Arrows/WASD" in footer
+    # The side panel divider sits in column 58 on the map rows.
+    assert chr(int(console.ch[1, 58])) == "│"
+
+
+def test_window_scales_down_to_fit_smaller_sizes():
+    """A smaller window keeps the 96 x 54 console and scales the picture down."""
+    os.environ["SDL_VIDEODRIVER"] = "dummy"
+    os.environ["SDL_RENDER_DRIVER"] = "software"
+    import tcod
+
+    from charter_and_cinders.viewer import (
+        WINDOW_COLUMNS,
+        WINDOW_ROWS,
+        load_tileset,
+        present_console,
+        starting_window_size,
+    )
+
+    tileset = load_tileset()
+    assert tileset.tile_width == tileset.tile_height == 20
+    start_w, start_h = starting_window_size()
+    # Dummy desktops are often smaller than 1080p; the start size must still fit.
+    assert start_w <= 1920 and start_h <= 1080
+
+    console = tcod.console.Console(WINDOW_COLUMNS, WINDOW_ROWS)
+    console.print(0, 0, "Charter")
+    for width, height in ((1920, 1080), (1280, 720), (800, 600)):
+        with tcod.context.new(width=width, height=height, tileset=tileset,
+                              title="layout-test") as context:
+            present_console(context, console)
+            win_w, win_h = context.sdl_window.size
+            assert win_w <= width
+            assert win_h <= height
+            # The console itself never changes size.
+            assert console.width == 96 and console.height == 54
 
 
 def main():
