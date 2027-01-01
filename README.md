@@ -50,6 +50,12 @@ For music and sound effects as well:
 pip install -e ".[dev,audio]"
 ```
 
+The minigames need pygame-ce. The development extras already include it. You can also install:
+
+```bash
+pip install -e ".[minigames]"
+```
+
 ## Run the game
 
 From the repository root, after installing:
@@ -80,6 +86,27 @@ python -m charter_and_cinders --simulate 120 --seed 42
 ```
 
 This runs 120 months and prints, before and after: settlement counts per tier per continent, total population per race and the biggest settlements, plus a list of tier changes.
+
+## Minigames
+
+Three small games sit beside the main map. They are not part of the world viewer yet.
+
+```bash
+python -m charter_and_cinders.minigames
+python main.py --minigames
+```
+
+A menu lists **The Forge**, **Caravan Run** and **Tavern Dice**. Each game has a title card, how-to-play text, a result screen, and Play again or Back. Keys, mouse and touch all work. The window can be resized, including a tall phone shape.
+
+| Game | What you do |
+| --- | --- |
+| The Forge | Hold **Heat** (or Space) to keep the metal in the amber band. Tap **Strike** when the marker sits on the gold beat. Tap **Quench** in the blue band. Three rounds, then the blade is Crude, Fine or Masterwork. |
+| Caravan Run | Steer with **A/D**, arrows, the Left/Right buttons, or by dragging on the road. Dodge bandits, potholes and wolves. Collect crates. The road speeds up. The run ends after three hits and reports coins earned. |
+| Tavern Dice | Throw five dice against the innkeeper. Ones, fives and three of a kind score. A throw with no score is a farkle. Keep scoring dice, then Throw again or Bank. First to 1000 wins. |
+
+**Esc** returns to the previous card, or leaves a game from its title. In the menu, **1**, **2** and **3** start a game and **Q** quits.
+
+Pictures of the three games are in `docs/screenshots/minigames/`.
 
 ## Run tests
 
@@ -168,6 +195,7 @@ The tier symbols and colours come from the Lead Artist and are stored in the pac
 │   ├── settlements.py               # Settlement placement
 │   ├── population.py                # Population groups and characters
 │   ├── simulation.py                # Monthly simulation, trade and migration
+│   ├── minigames/                   # Forge, Caravan Run, Tavern Dice and the launcher
 │   ├── data/                        # JSON game data, loaded as package data
 │   └── fonts/                       # DejaVu Sans Mono and its licence
 ├── tests/                           # pytest checks for steps 1 and 2
@@ -193,6 +221,8 @@ The tier symbols and colours come from the Lead Artist and are stored in the pac
 | `tests/test_step2.py` | Checks step 2: repeatable results, placement rules, the 120-month run, races, characters, tooltips, pinned selection and group paging. |
 | `tests/test_population_balance.py` | Checks multi-decade growth, continent and race bounds, and tribal tiers. |
 | `tests/test_round3_fixes.py` | Checks mouse conversion, dwarf homes, fast movement, type, Esc, swings and audio. |
+| `src/charter_and_cinders/minigames/` | Three pygame-ce minigames and a launcher menu. Logic is kept apart from drawing. |
+| `tests/test_minigames.py` | Checks forge scoring, caravan collisions, dice rules and a dummy-driver draw. |
 | `docs/screenshots/` | Headless pictures of the world view and the region view with a settlement pinned.
 | `data/terrain.json` | Every terrain's name, colour, map symbol, whether it is passable and its movement cost. |
 | `data/continents.json` | The outlines of the 7 continents and the pieces used to make their names. |
