@@ -5,6 +5,7 @@ Examples:
   python main.py --seed 7              open the interactive map with seed 7
   python main.py --export --seed 42    save PNG pictures to output-images/
   python main.py --simulate 120 --seed 42   run 120 months and print a summary
+  python main.py --minigames           open the three minigames
 """
 
 import argparse
@@ -74,9 +75,14 @@ def main():
     parser.add_argument("--out", type=str, default="output-images", help="folder for exported images")
     parser.add_argument("--simulate", type=month_count, default=None, metavar="MONTHS",
                         help="run this many months without a window and print a summary")
+    parser.add_argument("--minigames", action="store_true",
+                        help="open the minigame launcher instead of the world map")
     args = parser.parse_args()
 
-    if args.simulate is not None:
+    if args.minigames:
+        from charter_and_cinders.minigames.launcher import run as run_minigames
+        run_minigames()
+    elif args.simulate is not None:
         from charter_and_cinders.export import settlement_summary
         from charter_and_cinders.simulation import Simulation
         sim = Simulation(args.seed)

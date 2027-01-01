@@ -34,6 +34,7 @@ _ready = False
 _muted = False
 _current_track = None
 _sounds = {}
+_extra_dirs = []
 
 
 def _repo_root():
@@ -48,10 +49,21 @@ def _repo_root():
 def audio_dirs():
     """Folders searched for music and sound effects."""
     root = _repo_root()
-    return [
+    folders = [
         root / "assets" / "audio",
         Path.cwd() / "assets" / "audio",
     ]
+    for folder in _extra_dirs:
+        if folder not in folders:
+            folders.append(folder)
+    return folders
+
+
+def add_audio_dir(folder):
+    """Search one more folder for music. The browser build uses this after a download."""
+    path = Path(folder)
+    if path not in _extra_dirs:
+        _extra_dirs.append(path)
 
 
 def track_names():

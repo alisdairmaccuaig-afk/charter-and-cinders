@@ -76,4 +76,10 @@ output-images/
 
 # PyInstaller leftovers besides build/ and dist/
 *.manifest
+packaging/charter.ico
 
+# pygbag copies and build folders. The finished site is rebuilt with scripts/build_web.py.
+web/charter_and_cinders/
+web/assets/
+web/build/
+web-dist/
