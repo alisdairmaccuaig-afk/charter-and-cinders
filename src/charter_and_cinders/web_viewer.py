@@ -67,17 +67,26 @@ def _font(size):
 
 
 def _terrain_surface(terrain, river):
-    """Turn a terrain grid into a pygame surface, one pixel per tile."""
-    # Numpy is imported here so the title screen can appear before the wheel loads.
-    import numpy as np
+    """Turn a terrain grid into a pygame surface, one pixel per tile.
 
+    pygame.surfarray refuses to load if numpy was imported after pygame.
+    The browser title screen starts first, so this draws the map directly.
+    """
     from charter_and_cinders.world import TERRAIN_TYPES
 
-    colours = np.array([t["colour"] for t in TERRAIN_TYPES], dtype=np.uint8)
-    rgb = colours[terrain].copy()
-    rgb[river] = RIVER
-    # surfarray wants the first axis to be x, but our grids are [y, x].
-    return pygame.surfarray.make_surface(np.transpose(rgb, (1, 0, 2)))
+    height = len(terrain)
+    width = len(terrain[0])
+    surface = pygame.Surface((width, height))
+    pixels = pygame.PixelArray(surface)
+    for y in range(height):
+        for x in range(width):
+            if river[y][x]:
+                colour = RIVER
+            else:
+                colour = TERRAIN_TYPES[int(terrain[y][x])]["colour"]
+            pixels[x, y] = surface.map_rgb(colour)
+    del pixels
+    return surface
 
 
 class TitleAudio:
@@ -303,12 +312,23 @@ class WebGame:
         pygame.display.flip()
         await asyncio.sleep(0)
         if sys.platform == "emscripten":
+            # Numpy is not a boot dependency, so install its wheel only now.
+            import importlib
+
+            import aio.pep0723 as pep0723
             try:
-                import micropip
-                await micropip.install("numpy")
+                await pep0723.pip_install("numpy")
             except Exception as exc:
-                print("numpy install:", exc)
-        import numpy  # noqa: F401
+                print("numpy pip_install:", type(exc).__name__, exc)
+            importlib.invalidate_caches()
+            env = "/data/data/org.python/assets/build/env"
+            if env not in sys.path:
+                sys.path.insert(0, env)
+        try:
+            import numpy  # noqa: F401
+        except Exception as exc:
+            print("numpy import failed:", type(exc).__name__, exc)
+            raise
 
         from charter_and_cinders import web_info
         from charter_and_cinders.region import generate_region, region_of_world_tile
@@ -727,7 +747,13 @@ class WebGame:
             # Start music without waiting. A slow or missing track must not hold the title.
             asyncio.create_task(self._start_music())
             seed = self.new_world() if label == "New world" else self.seed
-            await self.start_world(seed)
+            try:
+                await self.start_world(seed)
+            except Exception as exc:
+                self.busy = False
+                self.phase = "loading"
+                self.loading_text = "Could not start"
+                print("start failed:", exc)
             return
         if self.phase != "play":
             return
@@ -942,6 +968,12 @@ class WebGame:
 
             self.draw()
             pygame.display.flip()
+            if sys.platform == "emscripten":
+                try:
+                    import platform
+                    platform.window.ccFrames = int(getattr(platform.window, "ccFrames", 0) or 0) + 1
+                except Exception:
+                    pass
             # pygbag's pygame has no pygame.time module, so pace the loop here.
             await asyncio.sleep(1 / 30)
 
