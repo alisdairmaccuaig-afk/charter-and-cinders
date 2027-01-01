@@ -92,19 +92,36 @@ ruff check .
 | Key | Action |
 | --- | --- |
 | Arrow keys or W A S D | Move the cursor |
-| Shift + arrow keys | Move the cursor quickly (10 tiles at a time) |
+| Shift + arrow keys | Move the cursor quickly (10 tiles, or several world-view cells) |
 | Enter or Z | Zoom in (world -> region -> local) |
-| Esc or X | Zoom out (Esc on the world view quits) |
+| X | Zoom out |
+| 1 / 2 / 3 | Jump to local, region or world view |
+| Space or left click | Select (pin) a settlement |
+| [ / ] | Previous / next settlement |
+| Mouse hover, or cursor on a settlement | Show a short tooltip |
+| N | Show or hide settlement names on the region view |
+| V | Next overlay: Terrain, Food, Population |
+| P | Switch the side panel between Settlement and Tile |
+| Tab | Switch focus between the map and the side panel |
+| Up / Down (panel focus) | Move through population groups |
+| PgUp / PgDn or mouse wheel on the panel | Change group pages |
+| G | Change how population groups are sorted |
 | T | Advance one month |
 | Shift + T | Advance 12 months (one year) |
-| R | Make a new world with a random seed |
-| Q | Quit |
+| F1 | Help |
+| F2 | Full legend |
+| F11 | Fullscreen |
+| Esc | Close a popup, leave panel focus, or zoom out. It does not quit. |
+| R | Make a new world (asks first) |
+| Q | Quit (asks first) |
 
-The window opens at **1272 x 792** pixels, using square 12 x 12 cells and the bundled DejaVu Sans Mono font in the package `fonts/` folder, so it fits on a 1920 x 1080 screen and looks the same on computers without fonts installed. The world and region maps are larger than the window, so the view scrolls to follow the cursor. The exported PNG pictures still show the whole world.
+The window uses a **96 x 54** grid of square **20 x 20** cells, which is **1920 x 1080** at full size. It keeps the bundled DejaVu Sans Mono font. On a larger screen the picture scales up; on a smaller screen it scales down so nothing is cut off. F11 switches to fullscreen.
 
-The panel on the right shows the tile under the cursor: its terrain, whether it has a river, which continent it belongs to, whether that continent is developed or tribal, and whether you can walk on it. It also lists all the continents.
+The world view fits the whole 400 x 250 map into the viewport by combining tiles. The region and local views still show one tile per cell and scroll to follow the cursor.
 
-Settlements are drawn on the world and region maps with their tier symbol and colour. Move the cursor onto a settlement (on the region view, anywhere in its 10 x 10 block) to see it in the side panel: name, tier, continent, population, buildings, food balance, happiness, the top races, jobs and classes, and one person who lives there. The date is shown at the top of the panel.
+Row 0 is the status bar. The map sits in columns 0-57. The side panel is on the right. The bottom rows hold the message log, the overlay legend and the control hints.
+
+On the region view, settlements show their names. Hover a glyph or name, or move the cursor onto a settlement, to see a tooltip. Click or press Space to pin that settlement. The side panel then keeps showing it while the cursor moves, with a scrollable list of population groups. Press **P** for the tile under the cursor. **F2** opens the full legend.
 
 ## Step 2: settlements and population
 
@@ -114,7 +131,7 @@ Settlements are drawn on the world and region maps with their tier symbol and co
   - **Professions** come from the skill list, and depend on the land around the settlement: coasts and rivers bring fishermen, hills bring miners, farmland brings farmers.
   - **Social classes**: slave, peasant, burgher and noble. Most people are peasants or slaves; bigger settlements have more burghers and nobles.
 - Runs a **monthly simulation**. Farmers, fishermen and hunters produce food and everyone eats. A surplus makes groups grow; a shortage makes them shrink and lowers happiness and health. People slowly change profession towards what is needed. Settlements move up or down a tier when they cross a population threshold. A capital stays a capital unless it shrinks below the city threshold. There is no trade yet. The game starts in January 1000.
-- Can pull **one named person** out of a group: name, race, subrace, age, profession, class, six attributes from 1 to 10 and three personality traits. The side panel shows one example person from the settlement under the cursor.
+- Can pull **one named person** out of a group: name, race, subrace, age, profession, class, six attributes from 1 to 10 and three personality traits. The pinned settlement panel shows one example person from the highlighted population group.
 
 The tier symbols and colours come from the Lead Artist and are stored in the package data file `settlements.json`, so they can be swapped without changing any code.
 
@@ -138,6 +155,7 @@ The tier symbols and colours come from the Lead Artist and are stored in the pac
 │   ├── region.py                    # Region and local views
 │   ├── noise.py                     # Noise functions
 │   ├── viewer.py                    # Interactive window
+│   ├── settlement_ui.py             # Settlement panel, tooltips, overlays and legends
 │   ├── export.py                    # PNG export
 │   ├── settlements.py               # Settlement placement
 │   ├── population.py                # Population groups and characters
@@ -145,6 +163,7 @@ The tier symbols and colours come from the Lead Artist and are stored in the pac
 │   ├── data/                        # JSON game data, loaded as package data
 │   └── fonts/                       # DejaVu Sans Mono and its licence
 ├── tests/                           # pytest checks for steps 1 and 2
+├── docs/screenshots/                # Headless viewer pictures
 ├── pyproject.toml
 └── README.md
 ```
@@ -156,12 +175,14 @@ The tier symbols and colours come from the Lead Artist and are stored in the pac
 | `region.py` | `generate_region()` makes a 100 x 100 region from the world. `generate_local()` is the placeholder for the local view. |
 | `noise.py` | The noise functions that make natural-looking shapes. |
 | `viewer.py` | The interactive window and controls (using tcod). |
+| `settlement_ui.py` | Settlement labels, tooltips, the pinned panel, overlays and legends. |
 | `export.py` | Draws the PNG pictures with a legend. |
 | `settlements.py` | Settlement tiers, suitability, placement and names. |
 | `population.py` | Population groups, races, professions and named characters. |
 | `simulation.py` | The monthly simulation and the date. |
-| `tests/test_step1.py` | Checks 7 continents, all terrain types, repeatable results, river endings, region rivers, command-line errors and the window size. |
-| `tests/test_step2.py` | Checks step 2: repeatable results, placement rules, the 120-month run, races and characters. |
+| `tests/test_step1.py` | Checks 7 continents, all terrain types, repeatable results, river endings, region rivers, command-line errors, the 96 x 54 window and scaling. |
+| `tests/test_step2.py` | Checks step 2: repeatable results, placement rules, the 120-month run, races, characters, tooltips, pinned selection and group paging. |
+| `docs/screenshots/` | Headless pictures of the world view and the region view with a settlement pinned. |
 | `data/terrain.json` | Every terrain's name, colour, map symbol, whether it is passable and its movement cost. |
 | `data/continents.json` | The outlines of the 7 continents and the pieces used to make their names. |
 | `data/settlements.json` | Tier thresholds, map symbols, colours and buildings. |
