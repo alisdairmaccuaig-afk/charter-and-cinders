@@ -142,9 +142,24 @@ def test_panel_shows_tile_and_settlement_groups():
     assert settlement.name in text
     assert settlement.tier_name in text
     assert "Population:" in text
+    assert "Food:" in text
     assert "Top groups:" in text
+    # The rebalanced simulation counts traded food in the balance.
+    expected = (settlement.food_produced + settlement.food_imported - settlement.food_exported) - settlement.food_eaten
+    assert settlement.food_balance == expected
     assert top_groups(settlement)
     assert world_settlement_tiles(sim.settlements)[settlement.id] == (settlement.x, settlement.y)
+
+    # After a month, some settlements import or export food. The panel shows that trade.
+    sim.run(1)
+    trader = next(
+        s for s in sim.settlements if s.food_imported or s.food_exported
+    )
+    traded = "\n".join(panel_lines(sim, "world", trader.x, trader.y, settlement=trader))
+    assert "Food:" in traded
+    assert "Trade:" in traded
+    expected = (trader.food_produced + trader.food_imported - trader.food_exported) - trader.food_eaten
+    assert trader.food_balance == expected
 
 
 def test_missing_title_assets_return_none(tmp_path):

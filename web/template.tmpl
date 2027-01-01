@@ -386,29 +386,39 @@ frameborder="1"
         // make your js customization here
         console.log(__FILE__, "custom_onload")
 
-        // Some phone browsers deliver touch events that never become mouse
-        // events. Relay them so the pygame buttons still receive the tap.
+        // Record real touch events for the Python viewer. Synthetic mouse
+        // events are ignored by the browser pygame build, so the game reads
+        // this queue instead.
         const canvas = document.getElementById("canvas")
-        const relayTouch = (mouseType, touch) => {
-            canvas.dispatchEvent(new MouseEvent(mouseType, {
-                bubbles: true,
-                cancelable: true,
-                clientX: touch.clientX,
-                clientY: touch.clientY,
-                button: 0,
-            }))
+        window.ccTouchQueue = []
+        const pushTouches = (kind, event) => {
+            const rect = canvas.getBoundingClientRect()
+            const scaleX = rect.width ? canvas.width / rect.width : 1
+            const scaleY = rect.height ? canvas.height / rect.height : 1
+            for (const touch of event.changedTouches) {
+                window.ccTouchQueue.push({
+                    kind: kind,
+                    id: touch.identifier,
+                    x: (touch.clientX - rect.left) * scaleX,
+                    y: (touch.clientY - rect.top) * scaleY,
+                })
+            }
         }
         canvas.addEventListener("touchstart", (event) => {
             event.preventDefault()
-            relayTouch("mousedown", event.changedTouches[0])
+            pushTouches("down", event)
         }, { passive: false })
         canvas.addEventListener("touchmove", (event) => {
             event.preventDefault()
-            relayTouch("mousemove", event.changedTouches[0])
+            pushTouches("move", event)
         }, { passive: false })
         canvas.addEventListener("touchend", (event) => {
             event.preventDefault()
-            relayTouch("mouseup", event.changedTouches[0])
+            pushTouches("up", event)
+        }, { passive: false })
+        canvas.addEventListener("touchcancel", (event) => {
+            event.preventDefault()
+            pushTouches("up", event)
         }, { passive: false })
 
         pyconsole.hidden = debug_hidden

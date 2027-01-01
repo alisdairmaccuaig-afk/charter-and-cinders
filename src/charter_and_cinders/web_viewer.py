@@ -160,6 +160,8 @@ class WebGame:
         self.dragging = False
         self.pinch_start_distance = None
         self.pinch_start_tile = None
+        self.last_touch_ms = 0
+        self.busy = False
 
     # -- setup --------------------------------------------------------------
 
@@ -274,6 +276,7 @@ class WebGame:
 
     async def start_world(self, seed):
         """Generate a world, showing a loading message while it works."""
+        self.busy = True
         self.phase = "loading"
         self.loading_text = "Generating world..."
         self.draw()
@@ -292,6 +295,7 @@ class WebGame:
         self.selected = None
         self.message = f"Seed {self.seed}"
         self.phase = "play"
+        self.busy = False
         self._refresh_metrics()
         self._fit_map()
         self._centre_on_tile(self.tile_x, self.tile_y)
@@ -545,12 +549,17 @@ class WebGame:
         line_h = font.get_height() + 1
         room = max(1, (ph - 12) // line_h)
         if len(lines) > room:
-            head = [line for line in lines if line.startswith(("Tile:", "Terrain:", "Continent:", "Type:"))]
+            # Keep the date and the selected tile. Settlement details already
+            # include food and trade, so those lines are not repeated above.
+            head_keys = ("Date:", "Tile:", "Terrain:", "Continent:", "Type:")
             tail = []
             if self.selected is not None:
                 start = next((i for i, line in enumerate(lines) if self.selected.name in line), None)
                 if start is not None:
                     tail = lines[start:]
+            if not tail:
+                head_keys = head_keys + ("Food:", "Trade:")
+            head = [line for line in lines if line.startswith(head_keys)]
             lines = (head + tail)[:room] if tail else lines[:room]
         # Keep every line inside the panel so it cannot run under the buttons.
         clip = self.screen.get_clip()
@@ -613,6 +622,8 @@ class WebGame:
             self.change_zoom(0.8)
 
     async def handle_tap(self, x, y):
+        if self.busy or self.phase == "loading":
+            return
         if self.phase == "title":
             # The painted menu is only artwork. Only the real buttons start the game.
             label = hit_button(self.title_button_list, x, y)
@@ -730,10 +741,54 @@ class WebGame:
         if is_tap(start[0], start[1], x, y, slop):
             await self.handle_tap(x, y)
 
+    def _ignore_mouse_after_touch(self):
+        """Skip mouse events that the browser also sends for the same finger tap."""
+        if not self.last_touch_ms:
+            return False
+        return True
+
+    async def _drain_browser_touches(self):
+        """Read touch events recorded by the web page.
+
+        The browser pygame build does not deliver finger events reliably, so
+        the page stores each touch and this method turns them into the same
+        pointer actions as the mouse.
+        """
+        if sys.platform != "emscripten":
+            return
+        try:
+            import json
+            import platform
+            queue = platform.window.ccTouchQueue
+            if queue is None:
+                return
+            # JSON avoids browser proxy objects that do not behave like Python lists.
+            raw = platform.window.JSON.stringify(queue)
+            items = json.loads(str(raw))
+            queue.length = 0
+        except Exception as exc:
+            if not getattr(self, "_touch_error_shown", False):
+                print("touch queue:", exc)
+                self._touch_error_shown = True
+            return
+        pending = [(str(item["kind"]), int(item["id"]), float(item["x"]), float(item["y"])) for item in items]
+        if pending:
+            # pygbag has no pygame.time, so any touch simply marks the mouse as stale.
+            self.last_touch_ms = 1
+        for kind, finger_id, x, y in pending:
+            pid = f"touch-{finger_id}"
+            if kind == "down":
+                self._pointer_down(pid, x, y)
+            elif kind == "move":
+                self._pointer_move(pid, x, y)
+            elif kind == "up" and pid in self.pointers:
+                await self._pointer_up(pid, x, y)
+
     async def run(self):
         self.open_window()
         running = True
         while running:
+            await self._drain_browser_touches()
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
                     running = False
@@ -753,33 +808,31 @@ class WebGame:
                         if new_seed is not None:
                             await self.start_world(new_seed)
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                    self._pointer_down("mouse", event.pos[0], event.pos[1])
+                    if not self._ignore_mouse_after_touch():
+                        self._pointer_down("mouse", event.pos[0], event.pos[1])
                 elif event.type == pygame.MOUSEMOTION and event.buttons[0]:
-                    self._pointer_move("mouse", event.pos[0], event.pos[1])
+                    if not self._ignore_mouse_after_touch():
+                        self._pointer_move("mouse", event.pos[0], event.pos[1])
                 elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
-                    await self._pointer_up("mouse", event.pos[0], event.pos[1])
+                    if not self._ignore_mouse_after_touch():
+                        await self._pointer_up("mouse", event.pos[0], event.pos[1])
                 elif event.type == pygame.MOUSEWHEEL and self.phase == "play":
                     mouse = pygame.mouse.get_pos()
                     point = self._map_point(mouse[0], mouse[1])
                     self.change_zoom(1.15 if event.y > 0 else 0.87, point)
-                elif event.type == pygame.FINGERDOWN:
-                    self._pointer_down(
-                        event.finger_id,
-                        event.x * self.screen.get_width(),
-                        event.y * self.screen.get_height(),
-                    )
-                elif event.type == pygame.FINGERMOTION:
-                    self._pointer_move(
-                        event.finger_id,
-                        event.x * self.screen.get_width(),
-                        event.y * self.screen.get_height(),
-                    )
-                elif event.type == pygame.FINGERUP:
-                    await self._pointer_up(
-                        event.finger_id,
-                        event.x * self.screen.get_width(),
-                        event.y * self.screen.get_height(),
-                    )
+                elif event.type in (pygame.FINGERDOWN, pygame.FINGERMOTION, pygame.FINGERUP):
+                    # The browser page already queues real touches. pygame also
+                    # reports the same finger, and handling both would tap twice.
+                    if sys.platform == "emscripten":
+                        continue
+                    finger_x = event.x * self.screen.get_width()
+                    finger_y = event.y * self.screen.get_height()
+                    if event.type == pygame.FINGERDOWN:
+                        self._pointer_down(event.finger_id, finger_x, finger_y)
+                    elif event.type == pygame.FINGERMOTION:
+                        self._pointer_move(event.finger_id, finger_x, finger_y)
+                    else:
+                        await self._pointer_up(event.finger_id, finger_x, finger_y)
 
             # Keep the layout in step if the browser canvas changes size.
             self._fit_browser_canvas()

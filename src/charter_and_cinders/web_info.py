@@ -10,6 +10,22 @@ from charter_and_cinders.settlements import TIER_BY_ID, settlement_at
 from charter_and_cinders.world import WORLD_TILES_PER_REGION
 
 
+def _food_line(settlement):
+    """Food balance for the panel, including food traded with neighbours."""
+    balance = settlement.food_balance
+    word = "surplus" if balance >= 0 else "shortage"
+    return f"Food: {balance:+,.0f} ({word})"
+
+
+def _trade_line(settlement):
+    """Imported and exported food, or None when this settlement traded nothing."""
+    imported = float(getattr(settlement, "food_imported", 0.0) or 0.0)
+    exported = float(getattr(settlement, "food_exported", 0.0) or 0.0)
+    if not imported and not exported:
+        return None
+    return f"Trade: in {imported:,.0f}, out {exported:,.0f}"
+
+
 def top_groups(settlement, count=3):
     """Largest races living in a settlement, as (name, population) pairs."""
     totals = {}
@@ -95,8 +111,12 @@ def panel_lines(sim, zoom, tile_x, tile_y, region=None, settlement=None):
             f"{tier['symbol']} {settlement.name}",
             f"{settlement.tier_name}",
             f"Population: {int(round(settlement.population)):,}",
-            "Top groups:",
+            _food_line(settlement),
         ])
+        trade = _trade_line(settlement)
+        if trade:
+            lines.append(trade)
+        lines.append("Top groups:")
         for name, size in top_groups(settlement):
             lines.append(f"  {name}: {size:,}")
     return lines
