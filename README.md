@@ -113,7 +113,7 @@ Settlements are drawn on the world and region maps with their tier symbol and co
   - **Races**: Human, Elf, Dwarf, Halfling, Gnome, Kobold, Goblin and Orc. Dragons exist in the data but are rare and don't live in settlements yet. Each continent has its own mix of races, and races prefer certain terrain (dwarves like hills and mountains, elves like woods).
   - **Professions** come from the skill list, and depend on the land around the settlement: coasts and rivers bring fishermen, hills bring miners, farmland brings farmers.
   - **Social classes**: slave, peasant, burgher and noble. Most people are peasants or slaves; bigger settlements have more burghers and nobles.
-- Runs a **monthly simulation**. Farmers, fishermen and hunters produce food and everyone eats. A surplus makes groups grow; a shortage makes them shrink and lowers happiness and health. People slowly change profession towards what is needed. Settlements move up or down a tier when they cross a population threshold. A capital stays a capital unless it shrinks below the city threshold. There is no trade yet. The game starts in January 1000.
+- Runs a **monthly simulation**. Farmers, fishermen and hunters produce food and everyone eats. Polar and coastal places lean on fishing and hunting. Each race works its home terrain without a penalty; dwarves in hills and mountains also sell ore and stone for food. Each settlement has a **carrying capacity** from the surrounding land, and growth slows as that limit is approached. Surplus settlements send food to hungry neighbours, mainly along rivers. Hungry people move to a nearby settlement with spare food before they starve. A shortage still lowers happiness and health. People slowly change profession towards what is needed. Settlements move up or down a tier when they cross a population threshold. A capital stays a capital unless it shrinks below the city threshold. The game starts in January 1000. Tunables live in `data/simulation.json`. Later steps can raise carrying capacity with roads, canals and land reclamation.
 - Can pull **one named person** out of a group: name, race, subrace, age, profession, class, six attributes from 1 to 10 and three personality traits. The side panel shows one example person from the settlement under the cursor.
 
 The tier symbols and colours come from the Lead Artist and are stored in the package data file `settlements.json`, so they can be swapped without changing any code.
@@ -141,7 +141,7 @@ The tier symbols and colours come from the Lead Artist and are stored in the pac
 │   ├── export.py                    # PNG export
 │   ├── settlements.py               # Settlement placement
 │   ├── population.py                # Population groups and characters
-│   ├── simulation.py                # Monthly simulation
+│   ├── simulation.py                # Monthly simulation, trade and migration
 │   ├── data/                        # JSON game data, loaded as package data
 │   └── fonts/                       # DejaVu Sans Mono and its licence
 ├── tests/                           # pytest checks for steps 1 and 2
@@ -159,9 +159,10 @@ The tier symbols and colours come from the Lead Artist and are stored in the pac
 | `export.py` | Draws the PNG pictures with a legend. |
 | `settlements.py` | Settlement tiers, suitability, placement and names. |
 | `population.py` | Population groups, races, professions and named characters. |
-| `simulation.py` | The monthly simulation and the date. |
+| `simulation.py` | The monthly simulation, food trade, migration and the date. |
 | `tests/test_step1.py` | Checks 7 continents, all terrain types, repeatable results, river endings, region rivers, command-line errors and the window size. |
 | `tests/test_step2.py` | Checks step 2: repeatable results, placement rules, the 120-month run, races and characters. |
+| `tests/test_population_balance.py` | Checks multi-decade growth, continent and race bounds, and tribal tiers. |
 | `data/terrain.json` | Every terrain's name, colour, map symbol, whether it is passable and its movement cost. |
 | `data/continents.json` | The outlines of the 7 continents and the pieces used to make their names. |
 | `data/settlements.json` | Tier thresholds, map symbols, colours and buildings. |
@@ -169,6 +170,7 @@ The tier symbols and colours come from the Lead Artist and are stored in the pac
 | `data/races.json` | Races, subraces, terrain preferences and faiths. |
 | `data/professions.json` | Professions and the terrain or buildings they need. |
 | `data/names.json` | Syllables for settlement names. |
+| `data/simulation.json` | Food, growth, carrying capacity, trade and migration tunables. |
 | `fonts/` | The bundled DejaVu Sans Mono font and its licence. |
 | `output-images/` | Where exported pictures go, including viewer screenshots. |
 
