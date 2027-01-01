@@ -1,0 +1,198 @@
+"""Screen layout for the browser viewer, in portrait and landscape."""
+
+from charter_and_cinders.web_camera import MIN_TOUCH_CSS_PX
+
+
+def choose_layout(width, height, touch_px=MIN_TOUCH_CSS_PX, insets=None):
+    """Split the screen into a map, an info panel and a button bar.
+
+    Portrait phones put the panel under the map. Landscape phones and desktop
+    windows put the panel on the right. Buttons stay large enough to tap.
+    `insets` is (top, right, bottom, left) in the same pixels as the screen,
+    so the layout can sit inside a phone's safe area.
+    """
+    width = max(1, int(width))
+    height = max(1, int(height))
+    touch_px = max(float(touch_px), float(MIN_TOUCH_CSS_PX))
+    top, right, bottom, left = insets or (0, 0, 0, 0)
+    top, right, bottom, left = (max(0, int(v)) for v in (top, right, bottom, left))
+    portrait = height >= width
+    # touch_px is already in screen pixels, so it carries the device pixel ratio.
+    scale = max(1.0, float(touch_px) / float(MIN_TOUCH_CSS_PX))
+
+    button_h = int(max(touch_px, 48 * scale))
+    gap = max(int(round(8 * scale)), 8)
+    # Keep at least 8 CSS px under the bottom button row, inside the safe area.
+    bottom_pad = gap + bottom
+    mute_size = int(max(touch_px, 48))
+    inner_w = max(80, width - left - right)
+
+    if portrait:
+        # Two rows of buttons keep the labels readable on a narrow phone.
+        bar_h = button_h * 2 + gap * 3 + bottom_pad
+        panel_h = int(max(180 * scale, min(height * 0.34, 280 * scale)))
+        map_h = max(80, height - top - panel_h - bar_h)
+        panel_y = top + map_h
+        return {
+            "portrait": True,
+            "map": (left, top, inner_w, map_h),
+            "panel": (left, panel_y, inner_w, panel_h),
+            "bar": (left, panel_y + panel_h, inner_w, bar_h),
+            # Sound and Legend sit on the panel, so they never cover a badge.
+            "mute": (left + inner_w - mute_size - gap, panel_y + gap, mute_size, mute_size),
+            "legend": (left + gap, panel_y + gap, max(mute_size, int(88 * scale)), mute_size),
+            "button_h": button_h,
+            "gap": gap,
+            "bottom_pad": bottom_pad,
+        }
+
+    bar_h = button_h + gap * 2 + bottom + gap
+    panel_w = int(max(220 * scale, min(inner_w * 0.34, 360 * scale)))
+    map_w = max(80, inner_w - panel_w)
+    map_h = max(80, height - top - bar_h)
+    return {
+        "portrait": False,
+        "map": (left, top, map_w, map_h),
+        "panel": (left + map_w, top, panel_w, map_h),
+        "bar": (left, top + map_h, inner_w, bar_h),
+        "mute": (left + map_w + panel_w - mute_size - gap, top + gap, mute_size, mute_size),
+        "legend": (left + map_w + gap, top + gap, max(mute_size, int(88 * scale)), mute_size),
+        "button_h": button_h,
+        "gap": gap,
+        "bottom_pad": bottom + gap,
+    }
+
+
+def button_row(bar, labels, touch_px, gap=8, bottom_pad=None):
+    """Place a row of buttons inside the bar. Each button is at least fingertip size."""
+    x, y, w, h = bar
+    count = max(1, len(labels))
+    gap = max(1, int(gap))
+    touch_px = max(1, int(touch_px))
+    pad = gap if bottom_pad is None else max(gap, int(bottom_pad))
+    inner_w = max(count, w - gap * (count + 1))
+    button_w = max(touch_px, inner_w // count)
+    button_h = max(touch_px, h - gap - pad)
+    # Keep the row inside the bar. Prefer smaller gaps over overlapping buttons.
+    total = button_w * count + gap * (count + 1)
+    if total > w and count:
+        gap = max(1, (w - touch_px * count) // (count + 1))
+        button_w = max(1, (w - gap * (count + 1)) // count)
+    buttons = []
+    cursor = x + gap
+    top = y + max(0, h - pad - button_h)
+    for label in labels:
+        buttons.append({"label": label, "rect": (cursor, top, button_w, button_h)})
+        cursor += button_w + gap
+    return buttons
+
+
+def hit_button(buttons, x, y):
+    """Return the label of the button under a point, or None."""
+    for button in buttons:
+        bx, by, bw, bh = button["rect"]
+        if bx <= x <= bx + bw and by <= y <= by + bh:
+            return button["label"]
+    return None
+
+
+def play_buttons(layout, zoom, touch_px):
+    """Buttons for the game screen. Portrait uses two rows so the labels fit."""
+    if zoom == "world":
+        labels = ["Next month", "+12 months", "Region", "New world", "-", "+"]
+    else:
+        labels = ["Next month", "+12 months", "World", "New world", "-", "+"]
+    pad = int(layout.get("bottom_pad", layout["gap"]))
+    if not layout["portrait"]:
+        return button_row(layout["bar"], labels, touch_px, layout["gap"], pad)
+
+    x, y, w, h = layout["bar"]
+    gap = layout["gap"]
+    usable = max(gap, h - pad)
+    row_h = (usable - gap) // 2
+    top = button_row((x, y, w, row_h), labels[:3], touch_px, gap, gap)
+    bottom = button_row((x, y + row_h + gap, w, row_h), labels[3:], touch_px, gap, gap)
+    return top + bottom
+
+
+def title_image_placement(src_w, src_h, dst_w, dst_h):
+    """Where to draw the 16:9 title picture.
+
+    The whole picture is fitted on screen, with dark bars if the screen is a
+    different shape. That keeps the Charter & Cinders wordmark visible in
+    both portrait and landscape.
+    The result is (x, y, width, height) in screen pixels.
+    """
+    src_w = max(1, float(src_w))
+    src_h = max(1, float(src_h))
+    dst_w = max(1, float(dst_w))
+    dst_h = max(1, float(dst_h))
+    scale = min(dst_w / src_w, dst_h / src_h)
+    draw_w = src_w * scale
+    draw_h = src_h * scale
+    return (dst_w - draw_w) / 2.0, (dst_h - draw_h) / 2.0, draw_w, draw_h
+
+
+def title_buttons(width, height, touch_px=MIN_TOUCH_CSS_PX, insets=None, measure=None):
+    """Real title-screen buttons. They sit at the bottom, clear of the painted menu.
+
+    Sizes are framebuffer pixels. `touch_px` is already scaled by the device
+    pixel ratio, so a 48 CSS px target stays 48 CSS px at every ratio.
+    The painted menu is in the lower left of the artwork, so landscape puts
+    the real buttons towards the lower right. Portrait stacks them in the
+    centre of a dimmed band at the bottom.
+    """
+    width = max(1, int(width))
+    height = max(1, int(height))
+    touch_px = max(float(touch_px), float(MIN_TOUCH_CSS_PX))
+    scale = max(1.0, float(touch_px) / float(MIN_TOUCH_CSS_PX))
+    top, right, bottom, left = insets or (0, 0, 0, 0)
+    top, right, bottom, left = (max(0, int(v)) for v in (top, right, bottom, left))
+    pad = max(int(round(8 * scale)), 8)
+    gap = max(int(round(12 * scale)), 8)
+    button_h = int(max(touch_px, 48 * scale))
+    labels = ("Tap to start", "New world")
+
+    def text_width(label):
+        if measure is None:
+            return int(len(label) * 11 * scale)
+        return int(measure(label))
+
+    def width_for(label):
+        return max(int(touch_px), text_width(label) + pad * 2)
+
+    safe_left = left + pad
+    safe_right = width - right - pad
+    safe_bottom = height - bottom - pad
+    safe_top = top + pad
+    avail_w = max(1, safe_right - safe_left)
+    portrait = height >= width
+
+    if portrait or width_for(labels[0]) + width_for(labels[1]) + gap > avail_w:
+        button_w = min(avail_w, max(width_for(label) for label in labels))
+        x = safe_left + max(0, (avail_w - button_w) // 2)
+        total_h = button_h * 2 + gap
+        start_y = max(safe_top, safe_bottom - total_h)
+        return [
+            {"label": labels[0], "rect": (x, start_y, button_w, button_h)},
+            {"label": labels[1], "rect": (x, start_y + button_h + gap, button_w, button_h)},
+        ]
+
+    widths = [min(avail_w, width_for(label)) for label in labels]
+    total = sum(widths) + gap
+    x = max(safe_left, safe_right - total)
+    y = max(safe_top, safe_bottom - button_h)
+    return [
+        {"label": labels[0], "rect": (x, y, widths[0], button_h)},
+        {"label": labels[1], "rect": (x + widths[0] + gap, y, widths[1], button_h)},
+    ]
+
+
+def painted_menu_cover(width, height):
+    """A dimmed rectangle over the painted menu in the lower left of the art."""
+    width = max(1, int(width))
+    height = max(1, int(height))
+    if height >= width:
+        # Portrait fits the whole picture, so the painted menu stays in the lower left.
+        return (0, int(height * 0.62), int(width * 0.55), int(height * 0.28))
+    return (0, int(height * 0.58), int(width * 0.42), int(height * 0.42))

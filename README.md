@@ -81,6 +81,63 @@ python -m charter_and_cinders --simulate 120 --seed 42
 
 This runs 120 months and prints, before and after: settlement counts per tier per continent, total population per race and the biggest settlements, plus a list of tier changes.
 
+## Browser version
+
+The desktop game still opens with tcod. A separate pygame-ce viewer can run in a
+phone browser, including Chrome on Android. It reuses the same world, region,
+settlement and simulation code.
+
+Install the web tools, then build and serve the page:
+
+```bash
+pip install -e ".[web]"
+python scripts/build_web.py
+python -m http.server 8000 --directory web-dist
+```
+
+`scripts/build_web.py` copies the package and any title assets into `web/`, then
+runs pygbag. It also writes the finished page into `web/` and `web-dist/`.
+Open `http://127.0.0.1:8000/` in Chrome. The first load downloads
+the Python and numpy WebAssembly builds, so it can take a little while.
+
+You can also run the pygame viewer on the desktop, without the browser:
+
+```bash
+pip install pygame-ce
+PYTHONPATH=src python web/main.py
+```
+
+The browser build keeps the full 400 x 250 world. World generation shows a
+loading message. Numpy works in the pygbag build (the web runtime currently
+loads numpy 2.0.2).
+
+### Title screen, picture and theme
+
+The first screen is **Tap to start**, because browsers only allow sound after a
+tap or click.
+
+- Title picture: `assets/images/title.jpg`. The whole 16:9 picture is fitted
+  on screen in both portrait and landscape, with dark bars if the screen is a
+  different shape. The painted menu is not tappable. Real buttons, **Tap to
+  start** and **New world**, sit over the picture. If the picture is missing,
+  a plain title is used.
+- Title theme: `assets/audio/title.ogg`. It loops after the start tap. If the
+  file is missing, the game stays silent. Credits are in `assets/audio/CREDITS.md`.
+- **Sound** / **Muted** in the game turns the theme off or on.
+
+### Phone controls
+
+- Drag to pan, pinch or the **+** / **-** buttons to zoom.
+- Tap a tile to select it. Settlement badges are at least fingertip size, and a
+  tap near a settlement snaps to it.
+- **Region** zooms into the 100 x 100 region under the selected tile. **World**
+  goes back.
+- **Next month**, **+12 months** and **New world** are on-screen buttons.
+- The layout works in portrait and landscape. Keyboard and mouse still work on a
+  desktop browser: drag to pan, wheel to zoom, click to select, arrows or WASD
+  to move, T for a month, Shift+T for a year, Enter to open the region, Esc to
+  go back, R for a new world, and M to mute.
+
 ## Run tests
 
 ```bash
@@ -152,8 +209,11 @@ The tier symbols and colours come from the Lead Artist and are stored in the pac
 
 ```text
 .
+├── assets/                          # Title picture, title theme and credits
 ├── assets/audio/                    # Music and sound effects (OGG; see the README there)
 ├── main.py                          # Root shim for `python main.py`
+├── web/                             # Browser entry point for pygbag
+├── scripts/build_web.py             # Builds the browser version
 ├── src/charter_and_cinders/
 │   ├── __init__.py                  # Package version
 │   ├── __main__.py                  # `python -m charter_and_cinders`
@@ -185,6 +245,7 @@ The tier symbols and colours come from the Lead Artist and are stored in the pac
 | `viewer.py` | The interactive window and controls (using tcod). |
 | `audio.py` | Optional looping music and named sound effects. Silent if audio is missing. |
 | `settlement_ui.py` | Settlement labels, tooltips, the pinned panel, overlays and legends. |
+| `web_viewer.py` | The pygame viewer used by the browser build. |
 | `export.py` | Draws the PNG pictures with a legend. |
 | `settlements.py` | Settlement tiers, suitability, placement and names. |
 | `population.py` | Population groups, races, professions and named characters. |
