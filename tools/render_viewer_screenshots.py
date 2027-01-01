@@ -27,6 +27,22 @@ from charter_and_cinders.viewer import (
 OUT = Path(__file__).resolve().parent.parent / "docs" / "screenshots"
 
 
+def _city_and_hamlet_in_same_region(settlements):
+    """A town-or-larger settlement and a hamlet that share one region."""
+    by_region = {}
+    for settlement in settlements:
+        key = (settlement.x // 10, settlement.y // 10)
+        by_region.setdefault(key, []).append(settlement)
+    for group in by_region.values():
+        cities = [s for s in group if s.tier in ("city", "capital", "town")]
+        hamlets = [s for s in group if s.tier == "hamlet"]
+        if cities and hamlets:
+            city = max(cities, key=lambda s: s.population)
+            hamlet = min(hamlets, key=lambda s: s.population)
+            return city, hamlet
+    raise RuntimeError("no region with both a town and a hamlet")
+
+
 def save_console(console, tileset, path):
     pixels = tileset.render(console)
     image = Image.fromarray(np.asarray(pixels), mode="RGBA")
@@ -44,10 +60,9 @@ def main():
     viewer.draw(console)
     save_console(console, tileset, OUT / "world_view.png")
 
-    # Region view with Falingcaster pinned and the cursor on Whiterwick,
+    # Region view with a town or city pinned and a hamlet nearby,
     # so the tooltip and the pinned panel both show.
-    faling = next(s for s in viewer.sim.settlements if s.name == "Falingcaster")
-    white = next(s for s in viewer.sim.settlements if s.name == "Whiterwick")
+    faling, white = _city_and_hamlet_in_same_region(viewer.sim.settlements)
     viewer.wx, viewer.wy = faling.x, faling.y
     viewer.zoom_in()
     viewer.select_settlement(faling)

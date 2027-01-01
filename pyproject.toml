@@ -19,6 +19,9 @@ dev = [
     "pytest>=8.0",
     "ruff>=0.6",
 ]
+audio = [
+    "pygame-ce>=2.4",
+]
 
 [project.scripts]
 charter-and-cinders = "charter_and_cinders.main:main"
