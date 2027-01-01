@@ -368,6 +368,7 @@ class WebGame:
         global settlement_for_world_tile, world_settlement_tiles
 
         self.loading_text = "Loading world tools..."
+        self.loading_step = "Loading world tools"
         self.draw()
         pygame.display.flip()
         await asyncio.sleep(0)
@@ -406,6 +407,7 @@ class WebGame:
         self.phase = "loading"
         self._drop_world()
         self.loading_text = "Generating world..."
+        self.loading_step = "Generating world"
         self.draw()
         pygame.display.flip()
         await asyncio.sleep(0)
@@ -413,6 +415,7 @@ class WebGame:
 
         # Reuse the existing simulation. It builds the world, settlements and people.
         self.loading_text = "Generating world..."
+        self.loading_step = "Generating world"
         self.draw()
         pygame.display.flip()
         await asyncio.sleep(0)
@@ -636,6 +639,28 @@ class WebGame:
         font = _font(max(22, min(width, height) // 18))
         text = font.render(self.loading_text, True, PARCHMENT)
         self.screen.blit(text, text.get_rect(center=(width // 2, height // 2)))
+        detail = getattr(self, "loading_detail", "")
+        if detail:
+            small = _font(max(14, min(18, width // 22)))
+            # Keep the real step and error on screen, wrapped to the phone width.
+            words = detail.split()
+            lines = []
+            current = ""
+            for word in words:
+                trial = word if not current else current + " " + word
+                if small.size(trial)[0] <= width - 32:
+                    current = trial
+                else:
+                    if current:
+                        lines.append(current)
+                    current = word
+            if current:
+                lines.append(current)
+            y = height // 2 + 28
+            for line in lines[:4]:
+                drawn = small.render(line, True, GOLD)
+                self.screen.blit(drawn, drawn.get_rect(center=(width // 2, y)))
+                y += small.get_height() + 2
 
     def _draw_play(self):
         self.screen.fill(INK)
@@ -809,6 +834,16 @@ class WebGame:
             self.bar_key = key
         self.screen.blit(self.bar_surface, (bx, by))
 
+    def _show_start_error(self, step, detail):
+        """Put the failing step and error on the boot overlay, with Retry."""
+        if sys.platform != "emscripten":
+            return
+        try:
+            import platform
+            platform.window.ccFail(detail, step)
+        except Exception as exc:
+            print("start error overlay:", exc)
+
     def _draw_mute(self):
         x, y, w, h = self.layout["mute"]
         pygame.draw.rect(self.screen, BUTTON, (x, y, w, h), border_radius=8)
@@ -859,10 +894,16 @@ class WebGame:
             try:
                 await self.start_world(seed)
             except Exception as exc:
+                import traceback
+                traceback.print_exc()
                 self.busy = False
                 self.phase = "loading"
+                step = getattr(self, "loading_step", "Starting the world")
+                detail = f"{type(exc).__name__}: {exc}"
                 self.loading_text = "Could not start"
-                print("start failed:", exc)
+                self.loading_detail = f"{step}: {detail}"
+                print("start failed:", step, detail)
+                self._show_start_error(step, detail)
             return
         if self.phase != "play":
             return

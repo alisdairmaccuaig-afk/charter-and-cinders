@@ -12,17 +12,25 @@
   }
 
   const originalFetch = window.fetch.bind(window);
+  function withSignIn(init) {
+    // The private app only serves game files when the sign-in cookie is sent.
+    // pygbag asks for credentials: "omit", which drops that cookie.
+    const next = Object.assign({}, init || {});
+    next.credentials = "same-origin";
+    if (next.mode === "no-cors") next.mode = "same-origin";
+    return next;
+  }
   window.fetch = function (input, init) {
+    const signed = withSignIn(init);
     if (typeof input === "string") {
-      return originalFetch(localCdn(input), init);
+      return originalFetch(localCdn(input), signed);
     }
     if (input && typeof input.url === "string") {
       const rewritten = localCdn(input.url);
-      if (rewritten !== input.url) {
-        return originalFetch(rewritten, init);
-      }
+      const request = new Request(rewritten, input);
+      return originalFetch(request, signed);
     }
-    return originalFetch(input, init);
+    return originalFetch(input, signed);
   };
 
   const overlay = document.createElement("div");
@@ -55,12 +63,14 @@
 
   let stageStarted = Date.now();
   let failed = false;
+  let stageName = "Starting";
   const stages = { runtime: 15, python: 40, graphics: 70, title: 100 };
 
   window.ccSetStage = function (name, detail) {
     if (failed) return;
     mount();
     stageStarted = Date.now();
+    stageName = detail || name;
     const stage = document.getElementById("cc-stage");
     const info = document.getElementById("cc-detail");
     const bar = document.getElementById("cc-progress");
@@ -74,13 +84,14 @@
     }
   };
 
-  window.ccFail = function (message) {
+  window.ccFail = function (message, step) {
     failed = true;
     mount();
     const stage = document.getElementById("cc-stage");
     const info = document.getElementById("cc-detail");
     const retry = document.getElementById("cc-retry");
-    if (stage) stage.textContent = "Could not start";
+    const failedStep = step || stageName || "Starting";
+    if (stage) stage.textContent = "Could not start: " + failedStep;
     if (info) info.textContent = message || "A download failed or timed out.";
     if (retry) retry.hidden = false;
   };
@@ -92,14 +103,14 @@
   window.addEventListener("error", function (event) {
     const target = event.target;
     if (target && (target.src || target.href)) {
-      window.ccFail("Could not load " + (target.src || target.href));
+      window.ccFail("Could not load " + (target.src || target.href), stageName);
     }
   }, true);
 
   setInterval(function () {
     if (failed || window.ccReady) return;
     if (Date.now() - stageStarted > STEP_TIMEOUT_MS) {
-      window.ccFail("This step took longer than a minute. Check the connection and retry.");
+      window.ccFail("This step took longer than a minute. Check the connection and retry.", stageName);
     }
   }, 1000);
 
@@ -114,14 +125,15 @@
   ];
   window.ccSetStage("runtime", "Downloading the game runtime");
   Promise.all(warm.map(function (path) {
-    return originalFetch(path).then(function (response) {
-      if (!response.ok) throw new Error(path);
+    return originalFetch(path, { credentials: "same-origin" }).then(function (response) {
+      const type = response.headers.get("content-type") || "";
+      if (!response.ok || type.indexOf("text/html") !== -1) throw new Error(path);
       return response.arrayBuffer();
     });
   })).then(function () {
     window.ccSetStage("python", "Starting Python");
   }).catch(function (error) {
-    window.ccFail("Could not download " + (error && error.message ? error.message : "the game files") + ".");
+    window.ccFail("Could not download " + (error && error.message ? error.message : "the game files") + ".", stageName);
   });
 
   if ("serviceWorker" in navigator) {
