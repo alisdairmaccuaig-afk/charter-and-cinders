@@ -192,6 +192,93 @@ def title_buttons(width, height, touch_px=MIN_TOUCH_CSS_PX, insets=None, measure
     return buttons
 
 
+def dialogue_layout(width, height, insets=None, reply_count=0, marriage=False, unmet=False,
+                    touch_px=MIN_TOUCH_CSS_PX):
+    """Portrait phone layout for a full dialogue scene.
+
+    Measurements follow the dialogue wireframe at 390 x 844 CSS px, then
+    scale with the framebuffer. Buttons stay at least 48 px high.
+    """
+    width = max(1, int(width))
+    height = max(1, int(height))
+    top, right, bottom, left = insets or (0, 0, 0, 0)
+    top, right, bottom, left = (max(0, int(v)) for v in (top, right, bottom, left))
+    scale = max(1.0, float(touch_px) / float(MIN_TOUCH_CSS_PX))
+    pad = int(round(12 * scale)) + left
+    pad_r = int(round(12 * scale)) + right
+    inner_w = max(80, width - pad - pad_r)
+    button_h = int(max(touch_px, 48 * scale))
+    gap = max(int(round(8 * scale)), 8)
+    header_y = top
+    header_h = button_h
+    art_y = header_y + header_h + gap
+    art_h = int(round((240 if marriage else 320) * scale))
+    # Shrink the painting first on a short screen, but keep a face visible.
+    min_art = int(round(160 * scale))
+    reserved = header_h + gap + int(round(48 * scale)) + button_h + bottom + gap * 3
+    if art_y + art_h + reserved > height:
+        art_h = max(min_art, height - art_y - reserved)
+    name_y = art_y + art_h
+    name_h = int(round(48 * scale))
+    body_y = name_y + name_h
+    n = max(0, int(reply_count))
+    if marriage and unmet:
+        n = 1
+    elif marriage:
+        n = 2
+    if n <= 0:
+        reply_area = button_h + gap * 2
+        reply_count_draw = 0
+    else:
+        reply_area = gap + n * button_h + (n - 1) * gap + gap
+        reply_count_draw = n
+    reply_y = height - bottom - reply_area
+    body_h = max(int(round(96 * scale)), reply_y - body_y)
+    facts = None
+    if marriage:
+        # Room for one-line requirements, the wedding time and the warning.
+        facts_h = min(int(round(220 * scale)), max(160, body_h - int(round(56 * scale))))
+        facts = (pad, body_y + body_h - facts_h, inner_w, facts_h)
+        body_h = max(40, body_h - facts_h - gap)
+    header = _dialogue_header_buttons(pad, header_y, inner_w, button_h, gap, width)
+    replies = []
+    cursor = reply_y + gap
+    for index in range(reply_count_draw):
+        replies.append({
+            "index": index,
+            "rect": (pad, cursor, inner_w, button_h),
+        })
+        cursor += button_h + gap
+    continue_btn = [{"label": "Continue", "rect": (pad, height - bottom - gap - button_h, inner_w, button_h)}]
+    return {
+        "header": header,
+        "art": (0, art_y, width, art_h),
+        "name": (0, name_y, width, name_h),
+        "body": (0, body_y, width, body_h),
+        "facts": facts,
+        "replies": replies,
+        "continue": continue_btn,
+        "button_h": button_h,
+    }
+
+
+def _dialogue_header_buttons(pad, y, inner_w, button_h, gap, width):
+    """History, Auto, Skip and Leave across the top of a phone dialogue."""
+    labels = ("History", "Auto", "Skip", "Leave")
+    if width <= int(360 * 1.05):
+        widths = (84, 102, 60, 74)
+    else:
+        widths = (92, 109, 61, 80)
+    scale = inner_w / 366.0 if inner_w else 1.0
+    buttons = []
+    x = pad
+    for label, raw_w in zip(labels, widths):
+        w = max(48, int(raw_w * scale))
+        buttons.append({"label": label, "rect": (x, y, w, button_h)})
+        x += w + gap
+    return buttons
+
+
 def painted_menu_cover(width, height):
     """A dimmed rectangle over the painted menu in the lower left of the art."""
     width = max(1, int(width))

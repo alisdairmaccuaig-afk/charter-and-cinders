@@ -19136,7 +19136,8 @@
     },
     "alive": true,
     "cause": null,
-    "parent": null
+    "parent": null,
+    "spouse_gender": null
   },
   "screen": "map",
   "log": [
@@ -19241,5 +19242,15 @@
   "court_candidates": [],
   "children": [],
   "house_seed": 43,
-  "houses_started": 2
+  "houses_started": 2,
+  "parent_spouse": null,
+  "met_npcs": [],
+  "heir_greeting_done": false,
+  "settlement_visited": false,
+  "pending_birth": null,
+  "rumour_day": null,
+  "rumour_index": null,
+  "heard_rumours": [],
+  "dialogue_history": [],
+  "seen_pages": []
 }
