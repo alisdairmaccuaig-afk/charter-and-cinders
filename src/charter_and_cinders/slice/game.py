@@ -820,6 +820,10 @@ class SliceGame:
         self.player["spouse_gender"] = chosen.get("gender")
         self.player["spouse_trait"] = chosen["trait"]
         self._note_deed(f"marrying {spouse}")
+        met = list(self.met_npcs or [])
+        if "spouse" not in met:
+            met.append("spouse")
+        self.met_npcs = met
         self.add_log(f"You marry {spouse}.")
         self.actions += 1
         self.pass_hours(self.cfg["time"]["marry_hours"])

@@ -192,11 +192,9 @@ def _fill_empty_list_types(schema):
     _set_list_item(fields, "met_npcs", ("str",))
     _set_list_item(fields, "heard_rumours", ("int",))
     _set_list_item(fields, "seen_pages", ("str",))
-    history = _dict_fields(fields.get("dialogue_history"))
-    del history
-    if fields.get("dialogue_history") and _unwrap(fields["dialogue_history"])[0] == "list":
-        item = _unwrap(fields["dialogue_history"])[1]
-        if item is None:
+    if fields.get("dialogue_history"):
+        inner = _unwrap(fields["dialogue_history"])
+        if inner and inner[0] == "list" and inner[1] is None:
             fields["dialogue_history"] = _replace_unwrapped(
                 fields["dialogue_history"],
                 ("list", ("dict", {"speaker": ("str",), "text": ("str",)})),
@@ -238,6 +236,10 @@ def _merge_schema(left, right):
         return right
     if right is None:
         return left
+    # Flatten stacked maybe/opt wrappers first. Older saves omit later
+    # keys, and stacking those wrappers used to collapse the field to 'any'.
+    left = _flatten_schema(left)
+    right = _flatten_schema(right)
     if left == right:
         return left
     if left[0] == "none":
@@ -248,6 +250,12 @@ def _merge_schema(left, right):
         return ("opt", _merge_schema(left[1], right))
     if right[0] == "opt":
         return ("opt", _merge_schema(left, right[1]))
+    if left[0] == "maybe":
+        if right[0] == "maybe":
+            return ("maybe", _merge_schema(left[1], right[1]))
+        return ("maybe", _merge_schema(left[1], right))
+    if right[0] == "maybe":
+        return ("maybe", _merge_schema(left, right[1]))
     if left[0] == "dict" and right[0] == "dict":
         keys = set(left[1]) | set(right[1])
         merged = {}
@@ -397,6 +405,17 @@ def _tighten_schema(schema):
         fields["rumour_day"] = ("maybe", ("opt", ("int",)))
     if "rumour_index" in fields:
         fields["rumour_index"] = ("maybe", ("opt", ("int",)))
+    # Dialogue fields arrived after PR #10. Older saves may omit them, but
+    # a present value must have the right type, list items and record shape.
+    fields["met_npcs"] = ("maybe", ("list", ("str",)))
+    fields["heard_rumours"] = ("maybe", ("list", ("int",)))
+    fields["seen_pages"] = ("maybe", ("list", ("str",)))
+    fields["dialogue_history"] = ("maybe", ("list", ("dict", {
+        "speaker": ("str",),
+        "text": ("str",),
+    })))
+    fields["heir_greeting_done"] = ("maybe", ("bool",))
+    fields["settlement_visited"] = ("maybe", ("bool",))
     parent = fields.get("parent_spouse")
     if parent is not None:
         fields["parent_spouse"] = ("maybe", ("opt", ("dict", {

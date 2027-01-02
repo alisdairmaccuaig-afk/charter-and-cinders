@@ -89,16 +89,35 @@ def reading_seconds(text, low, high):
     return max(low, min(high, 2 + 0.06 * count))
 
 
+def has_living_child(game):
+    """True when this house has at least one living child."""
+    for child in getattr(game, "children", None) or []:
+        if child.get("alive", True):
+            return True
+    return False
+
+
+def _is_child_line(text):
+    """Spouse lines that mention a child, such as the married greeting."""
+    lowered = str(text).lower()
+    return "little one" in lowered or "{child_name}" in text or "{child_sex}" in text
+
+
 def pick_line(game, npc, key):
     """Pick one of Rhona's lines at random for this NPC and situation."""
     block = slice_dialogue().get(npc) or {}
-    lines = block.get(key) or []
+    lines = list(block.get(key) or [])
     if not lines:
         return ""
     if len(lines) == 1:
         chosen = lines[0]
     else:
-        chosen = game.rng.choice(list(lines))
+        chosen = game.rng.choice(lines)
+    # Keep the random draw, then swap a child line if no child is alive.
+    if npc == "spouse" and _is_child_line(chosen) and not has_living_child(game):
+        others = [line for line in lines if not _is_child_line(line)]
+        if others:
+            chosen = others[0]
     return fill_placeholders(chosen, placeholder_values(game))
 
 
@@ -216,19 +235,21 @@ def get_tavern_rumour(game):
     unused = [i for i in range(len(rumours)) if i not in heard]
     if unused:
         index = unused[0]
+        repeated = False
     else:
-        # All three have been heard: rotate on later days.
+        # All rumours have been heard: rotate on later days and label the repeat.
         if last_index is None:
             index = 0
         else:
             index = (int(last_index) + 1) % len(rumours)
+        repeated = True
     game.rumour_day = today
     game.rumour_index = index
     if index not in heard:
         heard.append(index)
     game.heard_rumours = heard
     text = fill_placeholders(rumours[index], placeholder_values(game))
-    return text, False
+    return text, repeated
 
 
 class DialogueController:
@@ -300,14 +321,22 @@ class DialogueController:
         self.npc = npc
         self.return_to = return_to
         met = npc in (self.game.met_npcs or [])
+        married_spouse = npc == "spouse" and bool((self.game.player or {}).get("married"))
         if heir and npc == "spouse":
             self._show_line(npc, "heir", replies=reply_menu("heir", "spouse"), extra_spouse=True)
         elif heir:
             self._show_line(npc, "heir", replies=reply_menu("talk_topics", npc))
+        elif married_spouse:
+            # After the wedding the spouse is already known. Use the married
+            # lines, never the courtship first meeting or "Walk with me".
+            greeting = pick_line(self.game, npc, "married_greeting")
+            self._show_text(
+                npc, greeting, key="married_greeting", replies=reply_menu("talk_topics", npc)
+            )
         elif first or not met:
             self._show_line(npc, "first_meet", replies=reply_menu("first_meet", npc))
         else:
-            greeting = pick_line(self.game, npc, "greeting" if npc != "spouse" else "married_greeting")
+            greeting = pick_line(self.game, npc, "greeting")
             self._show_text(npc, greeting, key="greeting", replies=reply_menu("talk_topics", npc))
         self._mark_met(npc)
         self._remember_page()
@@ -382,6 +411,7 @@ class DialogueController:
         self.return_to = "map"
         name = self.game.player.get("spouse") or "Spouse"
         self._show_text("spouse", text, key="court_accept", replies=[], speaker=name[:40])
+        self._mark_met("spouse")
         self._remember_page()
 
     def advance(self):

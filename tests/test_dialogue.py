@@ -12,6 +12,7 @@ from charter_and_cinders.slice.dialogue import (
     get_tavern_rumour,
     living_parent_spouse,
     paginate,
+    pick_line,
     placeholder_values,
     settlement_entry_scene,
     wrap_lines,
@@ -500,6 +501,145 @@ def test_phone_layouts_keep_touch_targets():
         assert marriage["facts"] is not None
         unmet = dialogue_layout(width, height, marriage=True, unmet=True)
         assert len(unmet["replies"]) == 1
+
+
+def _fresh_save():
+    game = _house(37)
+    data = game.to_dict()
+    assert save_looks_complete(data)
+    return game, data
+
+
+def test_dialogue_save_fields_are_strict():
+    schema = save_schema()[1]
+    assert schema["met_npcs"] == ("maybe", ("list", ("str",)))
+    assert schema["heard_rumours"] == ("maybe", ("list", ("int",)))
+    assert schema["seen_pages"] == ("maybe", ("list", ("str",)))
+    assert schema["dialogue_history"][0] == "maybe"
+    assert schema["dialogue_history"][1][0] == "list"
+    assert schema["heir_greeting_done"] == ("maybe", ("bool",))
+    assert schema["settlement_visited"] == ("maybe", ("bool",))
+
+
+def test_wrong_type_dialogue_save_fields_are_rejected():
+    _game, data = _fresh_save()
+    mutations = {
+        "met_npcs": "reeve",
+        "heard_rumours": "1",
+        "dialogue_history": {"speaker": "Reeve", "text": "Hello"},
+        "seen_pages": 1,
+        "heir_greeting_done": "yes",
+        "settlement_visited": 1,
+        "rumour_day": "today",
+        "rumour_index": "0",
+        "pending_birth": "soon",
+        "parent_spouse": "Cait",
+    }
+    for key, value in mutations.items():
+        bad = dict(data)
+        bad[key] = value
+        assert save_looks_complete(bad) is False, key
+    item_mutations = {
+        "met_npcs": [1],
+        "heard_rumours": ["1"],
+        "seen_pages": [None],
+        "dialogue_history": [None],
+        "parent_spouse": {"name": "Cait", "gender": "female"},
+        "pending_birth": {"name": "Duncan"},
+    }
+    for key, value in item_mutations.items():
+        bad = dict(data)
+        bad[key] = value
+        assert save_looks_complete(bad) is False, key
+    bad = dict(data)
+    bad["dialogue_history"] = [{"speaker": "Reeve"}]
+    assert save_looks_complete(bad) is False
+    bad = dict(data)
+    bad["dialogue_history"] = [{"speaker": 1, "text": "Hello"}]
+    assert save_looks_complete(bad) is False
+
+
+def test_corrupt_dialogue_history_is_rejected_at_load(tmp_path):
+    _game, data = _fresh_save()
+    path = tmp_path / "slice_autosave.json"
+    for history in (
+        {"speaker": "Reeve", "text": "Hello"},
+        [None],
+        [{"speaker": "Reeve"}],
+        [{"text": "Hello"}],
+    ):
+        bad = dict(data)
+        bad["dialogue_history"] = history
+        save_game(bad, path)
+        assert load_game(path) is None
+        assert not path.exists()
+        assert (tmp_path / "slice_autosave.json.bak").is_file()
+        (tmp_path / "slice_autosave.json.bak").unlink()
+
+
+def test_married_spouse_talk_uses_married_lines():
+    game = _house(38)
+    game.player["married"] = True
+    game.player["spouse"] = "Agnes"
+    game.player["spouse_gender"] = "female"
+    game.met_npcs = ["reeve"]
+    controller = DialogueController(game)
+    controller.open_talk("spouse", first=True)
+    text = " ".join(line for page in controller.pages for line in page)
+    assert "I'd heard you were taller" not in text
+    labels = [reply["label"] for reply in controller.replies]
+    assert "Walk with me a while." not in labels
+    assert "How are you keeping?" in labels
+    married = [
+        fill_placeholders(line, placeholder_values(game))
+        for line in slice_dialogue()["spouse"]["married_greeting"]
+        if "little one" not in line
+    ]
+    assert any(line[:24] in text for line in married)
+
+
+def test_spouse_child_line_needs_a_living_child():
+    game = _house(39)
+    game.player["married"] = True
+    game.player["spouse"] = "Agnes"
+    game.children = []
+    game.player["has_child"] = False
+    seen = set()
+    for _ in range(20):
+        seen.add(pick_line(game, "spouse", "married_greeting"))
+    assert "The little one's been asking for you." not in seen
+    assert "You're home. Sit, I'll not ask where the blood came from." in seen
+    game.children = [{"name": "Duncan", "gender": "male", "alive": True}]
+    game.player["has_child"] = True
+    game.player["child_name"] = "Duncan"
+    seen = set()
+    for _ in range(30):
+        seen.add(pick_line(game, "spouse", "married_greeting"))
+    assert "The little one's been asking for you." in seen
+    game.children = [{"name": "Duncan", "gender": "male", "alive": False}]
+    seen = set()
+    for _ in range(20):
+        seen.add(pick_line(game, "spouse", "married_greeting"))
+    assert "The little one's been asking for you." not in seen
+
+
+def test_exhausted_rumours_are_labelled_as_repeats():
+    game = _house(40)
+    rumours = slice_dialogue()["tavern_keeper"]["rumours"]
+    hours_per_day = game.cfg["time"]["hours_per_day"]
+    for _ in rumours:
+        _text, repeated = get_tavern_rumour(game)
+        assert repeated is False
+        game.hours += hours_per_day
+    text, repeated = get_tavern_rumour(game)
+    assert repeated is True
+    assert text in rumours
+    game.met_npcs = ["tavern_keeper"]
+    controller = DialogueController(game)
+    controller.open_talk("tavern_keeper", first=False)
+    controller.choose(0)
+    shown = " ".join(line for page in controller.pages for line in page)
+    assert "No new rumours today." in shown
 
 
 def test_schema_unwraps_nested_optional_obituary():
