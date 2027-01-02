@@ -293,6 +293,18 @@ class Viewer:
                 self.add_log(f"{settlement.name} has a food shortage.", warning=True)
         self._world_cache = None
 
+    def settlement_for_slice(self):
+        """A hamlet or village to start a life on, or None to pick at random."""
+        from charter_and_cinders.slice.data import slice_config
+        tiers = set(slice_config()["playable_tiers"])
+        selected = self.selected_settlement()
+        if selected is not None and selected.tier in tiers:
+            return selected
+        under = self.settlement_under_cursor()
+        if under is not None and under.tier in tiers:
+            return under
+        return None
+
     def settlement_under_cursor(self):
         """The settlement on the world tile under the cursor, or None."""
         if self.zoom == "world":
@@ -810,7 +822,7 @@ def _fitted_tileset(font_path, tile_size):
     tileset = tcod.tileset.Tileset(tile_size, tile_size)
     # Latin-1 covers the panel text; the extras are map and box-drawing glyphs.
     characters = [chr(code) for code in range(32, 256)]
-    characters += list("∙☼Ω…─│┌┐└┘┬┴├┤┼")
+    characters += list("∙☼Ω…─│┌┐└┘┬┴├┤┼≡■♣♦")
     inner = max(1, tile_size - 2)
     for character in characters:
         source = Image.new("L", (advance, line_h), 0)
@@ -894,6 +906,23 @@ def run_viewer(seed=0, max_frames=None, keys_for_test=None):
     viewer = Viewer(seed)
     while True:
         action = _run_viewer_window(viewer, max_frames, keys_for_test)
+        if action == "slice":
+            from charter_and_cinders.slice.game import pick_settlement
+            from charter_and_cinders.slice.viewer import run_slice
+            chosen = viewer.settlement_for_slice()
+            try:
+                site = pick_settlement(viewer.sim.settlements, chosen)
+            except ValueError as exc:
+                viewer.add_log(str(exc), warning=True)
+                continue
+            run_slice(
+                seed=viewer.world.seed,
+                settlement=site,
+                world=viewer.world,
+                settlements=viewer.sim.settlements,
+            )
+            viewer.add_log("Returned from a life.")
+            continue
         if action != "minigames":
             break
         # Close the tcod window first: pygame and tcod both use SDL.
@@ -942,8 +971,8 @@ def _run_viewer_window(viewer, max_frames=None, keys_for_test=None):
             for event in events:
                 event = context.convert_event(event)
                 result = _handle_event(viewer, context, event, keys, moves)
-                if result == "minigames":
-                    action = "minigames"
+                if result in ("minigames", "slice"):
+                    action = result
                     running = False
                     break
                 running = result and running
@@ -1037,6 +1066,8 @@ def _handle_event(viewer, context, event, keys, moves):
         viewer.toggle_focus()
         return True
     if key == keys.P:
+        return "slice"
+    if key == keys.O:
         viewer.toggle_panel_tab()
         return True
     if key == keys.N:

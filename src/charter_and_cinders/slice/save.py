@@ -1,0 +1,38 @@
+"""One autosave slot for a slice house, stored as JSON.
+
+Permadeath is per character: a dead life is written as an obituary, and
+the next load continues as the heir or starts a new house. The house
+itself (legacy, family tree, stored gear) persists.
+"""
+
+import json
+from pathlib import Path
+
+SAVE_NAME = "slice_autosave.json"
+
+
+def default_save_path():
+    """Autosave beside the current working folder, so a frozen exe can write it."""
+    return Path.cwd() / SAVE_NAME
+
+
+def save_game(state, path=None):
+    """Write the whole slice state to the autosave slot."""
+    path = Path(path) if path is not None else default_save_path()
+    path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    return path
+
+
+def load_game(path=None):
+    """Read the autosave slot, or return None if there is no save."""
+    path = Path(path) if path is not None else default_save_path()
+    if not path.is_file():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def clear_save(path=None):
+    """Delete the autosave slot if it exists."""
+    path = Path(path) if path is not None else default_save_path()
+    if path.is_file():
+        path.unlink()

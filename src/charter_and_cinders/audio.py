@@ -9,8 +9,10 @@ The audio team drops files into assets/audio/:
   war.ogg           looping war theme (also war_theme.ogg)
   industry.ogg      looping industry waltz (also industry_theme.ogg)
   sfx/<name>.ogg    one-shot sound effects, played by name
+  slice/*.ogg       first-slice hits, pickup, death sting and local ambience
 
 Call play_music("title"), play_music("war") or play_music("industry").
+The slice also asks for play_music("amb_local") and the slice sound helpers.
 Nothing in the game starts war or industry yet; those names are ready
 for later steps.
 """
@@ -23,6 +25,15 @@ TRACKS = {
     "title": ("title.ogg", "title_theme.ogg"),
     "war": ("war.ogg", "war_theme.ogg"),
     "industry": ("industry.ogg", "industry_theme.ogg"),
+    # Quiet local-map loop. Played with no fade so the 30 s loop stays seamless.
+    "amb_local": ("slice/amb_local.ogg",),
+}
+
+# Slice one-shots. Hit sounds are three variants; one is picked at random.
+SLICE_HITS = ("slice/sfx_hit.ogg", "slice/sfx_hit_2.ogg", "slice/sfx_hit_3.ogg")
+SLICE_SFX = {
+    "pickup": ("slice/sfx_pickup.ogg",),
+    "death": ("slice/sting_death.ogg",),
 }
 
 # Short fade when swapping themes. pygame's music channel can fade out,
@@ -68,7 +79,7 @@ def add_audio_dir(folder):
 
 def track_names():
     """Registered looping themes: title, war and industry."""
-    return tuple(TRACKS)
+    return ("title", "war", "industry")
 
 
 def current_track():
@@ -94,6 +105,18 @@ def _find_sfx(name):
             path = folder / "sfx" / f"{name}{suffix}"
             if path.is_file():
                 return path
+            slice_path = folder / "slice" / f"{name}{suffix}"
+            if slice_path.is_file():
+                return slice_path
+    return None
+
+
+def _find_relative(relative):
+    """Find a path such as slice/sfx_hit.ogg under any audio folder."""
+    for folder in audio_dirs():
+        path = folder / relative
+        if path.is_file():
+            return path
     return None
 
 
@@ -176,11 +199,19 @@ def play_music(name="title", loops=-1, fade_ms=CROSSFADE_MS):
             playing = bool(_mixer.music.get_busy())
         except Exception:
             playing = previous is not None
+        # The local ambience must loop with no gap and no fade.
+        if name == "amb_local":
+            fade_ms = 0
         if playing and previous != name and fade_ms > 0:
             try:
                 _mixer.music.fadeout(int(fade_ms))
             except Exception:
                 _mixer.music.stop()
+        elif playing and previous != name:
+            try:
+                _mixer.music.stop()
+            except Exception:
+                pass
         _mixer.music.load(str(path))
         if fade_ms > 0:
             _mixer.music.play(loops, fade_ms=int(fade_ms))
@@ -207,11 +238,43 @@ def play_sfx(name):
     path = _find_sfx(name)
     if path is None:
         return False
+    return _play_sound_file(name, path)
+
+
+def play_slice_hit():
+    """Play one of the three melee hit sounds, chosen at random."""
+    if _muted or not init_audio():
+        return False
+    import random
+    choices = []
+    for relative in SLICE_HITS:
+        path = _find_relative(relative)
+        if path is not None:
+            choices.append((relative, path))
+    if not choices:
+        return False
+    name, path = random.choice(choices)
+    return _play_sound_file(name, path)
+
+
+def play_slice_sfx(name):
+    """Play a named slice sound: 'pickup' or 'death'."""
+    if _muted or not init_audio():
+        return False
+    relatives = SLICE_SFX.get(name, ())
+    for relative in relatives:
+        path = _find_relative(relative)
+        if path is not None:
+            return _play_sound_file(relative, path)
+    return False
+
+
+def _play_sound_file(cache_key, path):
     try:
-        sound = _sounds.get(name)
+        sound = _sounds.get(cache_key)
         if sound is None:
             sound = _mixer.Sound(str(path))
-            _sounds[name] = sound
+            _sounds[cache_key] = sound
         sound.play()
         return True
     except Exception:

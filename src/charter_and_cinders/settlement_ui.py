@@ -471,7 +471,8 @@ def draw_help(console):
         "[ and ]         previous / next place",
         "N               show or hide names",
         "V               next overlay",
-        "P               Settlement / Tile tab",
+        "P               play a life",
+        "O               Settlement / Tile tab",
         "Tab             map or panel focus",
         "G               change group sorting",
         "PgUp / PgDn     group pages",
@@ -484,9 +485,12 @@ def draw_help(console):
         "Q               quit (asks first)",
         "Esc             close panels or zoom out",
         "",
+        "Life: arrows move, G gather, bump fight",
+        "Enter village, I pack, F family, Esc back",
+        "",
         "F1 or Esc closes this help.",
     ]
-    width = 46
+    width = 50
     height = len(lines) + 2
     left = MAP_LEFT + 6
     top = MAP_TOP + 3
@@ -749,7 +753,7 @@ def draw_footer(console, viewer):
     if viewer.zoom == "local":
         hints = "WASD Move  X Region  V Overlay  F1 Help  F3 Games  M Mute  Esc Back"
     else:
-        hints = "WASD Move  Z/X Zoom  V Overlay  F1 Help  F3 Games  M Mute  Esc Back"
+        hints = "WASD Move  Z/X Zoom  P Play a life  F1 Help  F3 Games  M Mute  Esc Back"
     console.print(1, FOOTER_ROW, clip(hints, WINDOW_COLUMNS - 2), fg=TEXT, bg=STATUS_BG)
 
 

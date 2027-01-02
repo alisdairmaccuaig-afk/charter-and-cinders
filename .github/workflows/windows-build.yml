@@ -47,6 +47,8 @@ jobs:
           foreach ($needed in @(
             "charter_and_cinders\data\terrain.json",
             "charter_and_cinders\data\settlements.json",
+            "charter_and_cinders\data\slice.json",
+            "charter_and_cinders\data\slice_story.json",
             "charter_and_cinders\fonts\DejaVuSansMono.ttf",
             "assets\audio\title.ogg",
             "assets\images\title.jpg"
