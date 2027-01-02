@@ -53,12 +53,14 @@ def load_game(path=None):
 
 
 def save_looks_complete(data):
-    """True when the save matches a fresh game's nested shape and types."""
+    """True when the save matches the nested shape and types of real play."""
     if not isinstance(data, dict):
         return False
     if not _matches(data, save_schema()):
         return False
-    return _map_grids_match_size(data.get("local_map"))
+    if not _map_grids_match_size(data.get("local_map")):
+        return False
+    return _resource_maps_are_exact(data.get("player"))
 
 
 def save_schema():
@@ -77,12 +79,44 @@ def save_schema():
         for key in OPTIONAL_PLAYER:
             if key in player_fields and player_fields[key][0] != "maybe":
                 player_fields[key] = ("maybe", player_fields[key])
+        _allow_none(player_fields, ("parent", "spouse", "spouse_trait", "child_name",
+                                    "child_gender", "cause", "child_due_season"))
+        family_schema = fields.get("family")
+        if family_schema and family_schema[0] == "list" and family_schema[1] and family_schema[1][0] == "dict":
+            _allow_none(family_schema[1][1], ("spouse", "trait", "cause", "deed"))
+        obituary = fields.get("obituary")
+        if obituary and obituary[0] == "opt" and obituary[1][0] == "dict":
+            for key in ("heir_coin", "heir_reputation", "heir_items", "taught_skill"):
+                if key in obituary[1][1] and obituary[1][1][key][0] != "maybe":
+                    obituary[1][1][key] = ("maybe", obituary[1][1][key])
+        _fill_empty_list_types(schema)
         _SCHEMA = schema
     return _SCHEMA
 
 
 def _sample_saves():
-    """A fresh house, a settlement-ready house, and a house with an heir waiting."""
+    """Real saves from first life, succession, later generations and a new house."""
+    samples = _fixture_saves()
+    samples.extend(_generated_saves())
+    return samples
+
+
+def _fixture_saves():
+    """Load committed fixtures when the tests folder is beside the package."""
+    folder = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "saves"
+    if not folder.is_dir():
+        return []
+    saves = []
+    for path in sorted(folder.glob("*.json")):
+        try:
+            saves.append(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            continue
+    return saves
+
+
+def _generated_saves():
+    """Fallback samples when fixtures are not installed with the package."""
     from charter_and_cinders.settlements import place_settlements
     from charter_and_cinders.slice.game import new_game, pick_settlement
     from charter_and_cinders.world import World
@@ -92,11 +126,6 @@ def _sample_saves():
     site = pick_settlement(settlements, seed=42)
     fresh = new_game(world, site, "Ashford", seed=42)
     samples = [fresh.to_dict()]
-
-    settled = new_game(world, site, "Ashford", seed=42)
-    settled.screen = "settlement"
-    settled.court_candidates_ready()
-    samples.append(settled.to_dict())
 
     heir_game = new_game(world, site, "Ashford", seed=43)
     heir_game.player["married"] = True
@@ -108,7 +137,51 @@ def _sample_saves():
     heir_game.children = [{"name": "Duncan", "gender": "male", "alive": True}]
     heir_game._die("wolf")
     samples.append(heir_game.to_dict())
+    heir_game.start_heir()
+    samples.append(heir_game.to_dict())
+    heir_game.player["married"] = False
+    heir_game.player["has_child"] = False
+    heir_game.children = []
+    heir_game._die("starvation")
+    samples.append(heir_game.to_dict())
     return samples
+
+
+def _allow_none(fields, keys):
+    """These keys are always present, but the game may store None."""
+    for key in keys:
+        if key not in fields:
+            continue
+        child = fields[key]
+        if child[0] == "maybe":
+            inner = child[1]
+            if inner[0] != "opt":
+                fields[key] = ("maybe", ("opt", inner if inner[0] != "none" else ("str",)))
+        elif child[0] == "none":
+            fields[key] = ("opt", ("str",))
+        elif child[0] != "opt":
+            fields[key] = ("opt", child)
+
+
+def _fill_empty_list_types(schema):
+    """Empty sample lists still need a record type, or any item would pass."""
+    fields = schema[1]
+    _set_list_item(fields, "log", ("str",))
+    _set_list_item(fields, "hints_shown", ("str",))
+    _set_list_item(fields, "first_sales", ("str",))
+    _set_list_item(fields, "stored_gear", ("str",))
+    _set_list_item(fields, "seen_enemies", ("number",))
+    player = fields["player"][1]
+    _set_list_item(player, "deeds", ("str",))
+    obituary = fields.get("obituary")
+    if obituary and obituary[0] == "opt" and obituary[1][0] == "dict":
+        _set_list_item(obituary[1][1], "deeds", ("str",))
+
+
+def _set_list_item(fields, key, item_schema):
+    current = fields.get(key)
+    if current and current[0] == "list" and current[1] is None:
+        fields[key] = ("list", item_schema)
 
 
 def _schema_of(value):
@@ -201,6 +274,20 @@ def _matches(value, schema):
             return False
         return all(_matches(item, schema[1]) for item in value)
     return False
+
+
+def _resource_maps_are_exact(player):
+    """Inventory and sold must name every resource and no unknown extras."""
+    from charter_and_cinders.slice.data import slice_config
+
+    if not isinstance(player, dict):
+        return False
+    needed = set(slice_config()["resources"])
+    for key in ("inventory", "sold"):
+        block = player.get(key)
+        if not isinstance(block, dict) or set(block) != needed:
+            return False
+    return True
 
 
 def _map_grids_match_size(local_map):

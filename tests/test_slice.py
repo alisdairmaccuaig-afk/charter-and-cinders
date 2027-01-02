@@ -2,6 +2,7 @@
 
 import os
 import random
+from pathlib import Path
 
 import pytest
 
@@ -669,6 +670,53 @@ def test_pr10_save_without_seed_fields_still_loads(tmp_path):
     loaded = load_game(path)
     assert loaded is not None
     assert loaded["player"]["name"] == game.player["name"]
+
+
+SAVE_FIXTURES = sorted((Path(HERE) / "tests" / "fixtures" / "saves").glob("*.json"))
+
+
+@pytest.mark.parametrize("fixture", SAVE_FIXTURES, ids=lambda path: path.name)
+def test_play_fixtures_load_without_a_backup(tmp_path, fixture):
+    path = tmp_path / "slice_autosave.json"
+    path.write_text(fixture.read_text(encoding="utf-8"), encoding="utf-8")
+    loaded = load_game(path)
+    assert loaded is not None
+    assert path.is_file()
+    assert not (tmp_path / "slice_autosave.json.bak").exists()
+    assert loaded["player"]["name"]
+    assert loaded["generation"] >= 1
+
+
+def test_unknown_inventory_resource_is_renamed_and_ignored(tmp_path):
+    game = _house(48)
+    data = game.to_dict()
+    data["player"]["inventory"]["gold"] = 1
+    path = tmp_path / "slice_autosave.json"
+    save_game(data, path)
+    assert load_game(path) is None
+    assert (tmp_path / "slice_autosave.json.bak").is_file()
+
+
+def test_bot_saves_after_each_succession_reload(tmp_path):
+    game = _house(42)
+    saved = 0
+    for _life in range(4):
+        before = game.generation
+        play_house(game, generations=1)
+        if game.line_ended or not game.player["alive"] or game.generation <= before:
+            break
+        path = tmp_path / "slice_autosave.json"
+        save_game(game.to_dict(), path)
+        loaded = load_game(path)
+        assert loaded is not None
+        assert loaded["generation"] == game.generation
+        assert loaded["player"]["parent"] == game.player["parent"]
+        rebuilt = type(game).from_dict(loaded, game.world, game.settlement)
+        assert rebuilt.player["name"] == game.player["name"]
+        assert rebuilt.generation == game.generation
+        saved += 1
+        game = rebuilt
+    assert saved >= 1
 
 
 def test_complete_slice_save_still_loads(tmp_path):
