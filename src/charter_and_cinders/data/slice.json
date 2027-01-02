@@ -114,6 +114,8 @@
   "gathering": {
     "base_yield": 4,
     "tile_charges": 4,
+    "stone_ore_keep_percent": 50,
+    "stone_ore_charges": 9,
     "spawn_percent": {
       "wood": 28,
       "stone": 22,

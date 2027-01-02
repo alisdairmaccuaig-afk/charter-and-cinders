@@ -36,6 +36,8 @@ def generate_local_map(world, settlement, rng):
     river_chance = cfg["mapgen"]["river_percent_if_world_river"]
     clear = cfg["mapgen"]["settlement_clear_radius"]
     charges = cfg["gathering"]["tile_charges"]
+    stone_ore_charges = cfg["gathering"].get("stone_ore_charges", charges)
+    keep_percent = cfg["gathering"].get("stone_ore_keep_percent", 100)
     spawn = cfg["gathering"]["spawn_percent"]
     terrain_resources = cfg["terrain_resources"]
 
@@ -87,11 +89,15 @@ def generate_local_map(world, settlement, rng):
                 continue
             kind = _resource_for_tile(terrain[y][x], river[y][x], terrain_resources, spawn, rng)
             if kind is not None:
-                resources[y][x] = {"kind": kind, "charges": charges}
+                node_charges = stone_ore_charges if kind in ("stone", "ore") else charges
+                resources[y][x] = {"kind": kind, "charges": node_charges}
 
-    # The spawn rolls stay the same, then the nodes are packed into lumps
-    # so stone and ore read as quarries rather than salt-and-pepper.
-    resources = _cluster_resources(resources, terrain, home_x, home_y, clear)
+    # Designer ruling: half as many stone and ore nodes. Charges start at double
+    # and can be tuned in slice.json if the balance bot drifts.
+    _thin_stone_and_ore(resources, keep_percent, rng)
+
+    # Then pack the remaining nodes into blobs so they read as quarries.
+    resources = _cluster_resources(resources, terrain, home_x, home_y, clear, rng)
 
     enemies = _place_enemies(width, height, home_x, home_y, terrain, rng, cfg)
     return {
@@ -198,14 +204,39 @@ def _merge_small_patches_once(terrain, minimum):
     return grid, changed
 
 
-def _cluster_resources(resources, terrain, home_x, home_y, clear):
-    """Pull isolated resource nodes next to a neighbour of the same kind.
+def _thin_stone_and_ore(resources, keep_percent, rng):
+    """Keep only `keep_percent` of the stone and ore nodes, chosen by the seed."""
+    for kind in ("stone", "ore"):
+        spots = []
+        for y, row in enumerate(resources):
+            for x, node in enumerate(row):
+                if node is not None and node["kind"] == kind:
+                    spots.append((x, y))
+        rng.shuffle(spots)
+        keep = len(spots) * int(keep_percent) // 100
+        for x, y in spots[keep:]:
+            resources[y][x] = None
 
-    The node count stays the same, and a node only moves a short way, so
-    gathering stays close to the old map while the sprites read as groups.
+
+def _cluster_resources(resources, terrain, home_x, home_y, clear, rng):
+    """Regroup resource nodes into small blobs, keeping the same count.
+
+    Each blob starts on a seed tile, then grows by 2 to 4 neighbours chosen
+    at random from the four directions. Groups keep one empty tile between
+    them, so the nodes read as patches rather than rows.
     """
     height = len(resources)
     width = len(resources[0]) if height else 0
+    by_kind = {}
+    charges_of = {}
+    for y in range(height):
+        for x in range(width):
+            node = resources[y][x]
+            if node is None:
+                continue
+            charges_of[node["kind"]] = node.get("charges", 4)
+            by_kind.setdefault(node["kind"], []).append((x, y))
+            resources[y][x] = None
 
     def free(x, y):
         if not (0 <= x < width and 0 <= y < height):
@@ -216,44 +247,55 @@ def _cluster_resources(resources, terrain, home_x, home_y, clear):
             return False
         return terrain[y][x] not in BLOCKED
 
-    def same_neighbour(x, y, kind):
-        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            nx, ny = x + dx, y + dy
-            if 0 <= nx < width and 0 <= ny < height:
-                node = resources[ny][nx]
-                if node is not None and node["kind"] == kind:
+    def touches_other_group(x, y, blob):
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                if dx == 0 and dy == 0:
+                    continue
+                nx, ny = x + dx, y + dy
+                if (nx, ny) in blob:
+                    continue
+                if 0 <= nx < width and 0 <= ny < height and resources[ny][nx] is not None:
                     return True
         return False
 
-    for _ in range(4):
-        moved = False
-        for y in range(height):
-            for x in range(width):
-                node = resources[y][x]
-                if node is None or same_neighbour(x, y, node["kind"]):
-                    continue
-                best = None
-                best_dist = 99
-                for ny in range(max(0, y - 3), min(height, y + 4)):
-                    for nx in range(max(0, x - 3), min(width, x + 4)):
-                        other = resources[ny][nx]
-                        if other is None or other["kind"] != node["kind"]:
-                            continue
-                        dist = abs(nx - x) + abs(ny - y)
-                        if 0 < dist < best_dist:
-                            best = (nx, ny)
-                            best_dist = dist
-                if best is None:
-                    continue
+    def place_blob(start, kind, want):
+        if not free(*start) or touches_other_group(*start, set()):
+            return 0
+        blob = [start]
+        resources[start[1]][start[0]] = {"kind": kind, "charges": charges_of.get(kind, 4)}
+        while len(blob) < want:
+            choices = []
+            for cx, cy in blob:
                 for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                    tx, ty = best[0] + dx, best[1] + dy
-                    if free(tx, ty):
-                        resources[ty][tx] = node
-                        resources[y][x] = None
-                        moved = True
+                    nx, ny = cx + dx, cy + dy
+                    if (nx, ny) in blob or (nx, ny) in choices:
+                        continue
+                    if free(nx, ny) and not touches_other_group(nx, ny, set(blob)):
+                        choices.append((nx, ny))
+            if not choices:
+                break
+            pick = choices[rng.randrange(len(choices))]
+            blob.append(pick)
+            resources[pick[1]][pick[0]] = {"kind": kind, "charges": charges_of.get(kind, 4)}
+        return len(blob)
+
+    for kind, spots in by_kind.items():
+        remaining = len(spots)
+        seeds = list(spots)
+        rng.shuffle(seeds)
+        for start in seeds:
+            if remaining <= 0:
+                break
+            extra = 2 + rng.randrange(3)  # 2, 3 or 4 extra neighbours
+            remaining -= place_blob(start, kind, min(remaining, 1 + extra))
+        if remaining > 0:
+            for y in range(height):
+                for x in range(width):
+                    if remaining <= 0:
                         break
-        if not moved:
-            break
+                    extra = 2 + rng.randrange(3)
+                    remaining -= place_blob((x, y), kind, min(remaining, 1 + extra))
     return resources
 
 

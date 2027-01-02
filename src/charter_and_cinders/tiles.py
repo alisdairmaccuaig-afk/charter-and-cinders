@@ -226,13 +226,18 @@ def blit_rgba(dest, sprite, pixel_x, pixel_y):
     target[:, :, 3] = np.clip(out_alpha, 0, 255).astype(np.uint8)
 
 
-def fill_cell(dest, cell_x, cell_y, colour, origin_x=0, origin_y=0):
-    """Paint one 20 x 20 cell, used for plates behind sprites."""
-    pixel_x = origin_x + int(cell_x) * TILE_SIZE
-    pixel_y = origin_y + int(cell_y) * TILE_SIZE
-    plate = np.zeros((TILE_SIZE, TILE_SIZE, 4), dtype=np.uint8)
-    plate[:, :] = colour
-    blit_rgba(dest, plate, pixel_x, pixel_y)
+def draw_drop_shadow(dest, name, cell_x, cell_y, origin_x=0, origin_y=0):
+    """Draw a 1 px shadow down and right of a sprite, at 40% alpha."""
+    sprite = tile_rgba(name)
+    if sprite is None:
+        return False
+    shadow = np.zeros_like(sprite)
+    visible = sprite[:, :, 3] > 0
+    shadow[visible] = (0, 0, 0, 102)
+    pixel_x = origin_x + int(cell_x) * TILE_SIZE + 1
+    pixel_y = origin_y + int(cell_y) * TILE_SIZE + 1
+    blit_rgba(dest, shadow, pixel_x, pixel_y)
+    return True
 
 
 def draw_tile(dest, name, cell_x, cell_y, origin_x=0, origin_y=0):
@@ -280,6 +285,7 @@ def draw_tile_ring(dest, cell_x, cell_y, colour, origin_x=0, origin_y=0):
 
 def draw_player_mark(dest, cell_x, cell_y, origin_x=0, origin_y=0):
     """Draw the player, then ui.select and a cream edge so the tile is obvious."""
+    draw_drop_shadow(dest, "player", cell_x, cell_y, origin_x, origin_y)
     drawn = draw_tile(dest, "player", cell_x, cell_y, origin_x, origin_y)
     if sheet_has("ui.select"):
         draw_tile(dest, "ui.select", cell_x, cell_y, origin_x, origin_y)
@@ -573,7 +579,7 @@ def paint_local_tiles(pixels, game, cam_x, cam_y, map_left, map_top, map_width, 
                 continue
             name = f"resource.{node['kind']}"
             if has_tile(name):
-                fill_cell(pixels, sx, sy, PLATE_COLOUR, origin_x, origin_y)
+                draw_drop_shadow(pixels, name, sx, sy, origin_x, origin_y)
                 draw_tile(pixels, name, sx, sy, origin_x, origin_y)
                 painted.add((sx, sy))
 
@@ -585,7 +591,7 @@ def paint_local_tiles(pixels, game, cam_x, cam_y, map_left, map_top, map_width, 
             continue
         name = f"enemy.{enemy['kind']}"
         if has_tile(name):
-            fill_cell(pixels, sx, sy, PLATE_COLOUR, origin_x, origin_y)
+            draw_drop_shadow(pixels, name, sx, sy, origin_x, origin_y)
             draw_tile(pixels, name, sx, sy, origin_x, origin_y)
             near = max(abs(enemy["x"] - game.player["x"]), abs(enemy["y"] - game.player["y"])) <= 8
             if near:

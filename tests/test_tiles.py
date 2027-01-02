@@ -126,9 +126,15 @@ def test_local_resources_are_clustered_and_match_the_glyph_count():
     viewer.house_name = "Ashford"
     viewer.start_new()
     local = viewer.game.local_map
+    stones = [node for row in local["resources"] for node in row if node and node["kind"] == "stone"]
+    ores = [node for row in local["resources"] for node in row if node and node["kind"] == "ore"]
     count = sum(1 for row in local["resources"] for node in row if node)
-    # Same spawn rolls as the glyph map: seed 42 still has 870 nodes.
-    assert count == 870
+    # Seed 42 used to place 557 stone and 313 ore. Half of those remain,
+    # and each remaining node has 9 charges.
+    assert len(stones) == 557 // 2
+    assert len(ores) == 313 // 2
+    assert all(node["charges"] == 9 for node in stones + ores)
+    assert count == len(stones) + len(ores)
     isolated = 0
     for y in range(local["height"]):
         for x in range(local["width"]):
@@ -141,9 +147,12 @@ def test_local_resources_are_clustered_and_match_the_glyph_count():
                     near = True
             if not near:
                 isolated += 1
-    # Clustering pulls most lone nodes into a group. A few stay alone when
-    # no matching neighbour is close enough to join.
-    assert isolated < count // 3
+    # Blobs keep one empty tile between groups, and most nodes sit in a group.
+    assert isolated < count // 5
+    again = SliceViewer(seed=42)
+    again.house_name = "Ashford"
+    again.start_new()
+    assert again.game.local_map["resources"] == local["resources"]
 
 
 def test_local_terrain_comes_in_patches():
