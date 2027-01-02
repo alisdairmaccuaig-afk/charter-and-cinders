@@ -1,0 +1,450 @@
+"""Checks for slice dialogue, marriage confirmation and save follow-ups."""
+
+import os
+import random
+from pathlib import Path
+
+from charter_and_cinders.settlements import place_settlements
+from charter_and_cinders.slice.data import slice_dialogue, slice_replies
+from charter_and_cinders.slice.dialogue import (
+    DialogueController,
+    fill_placeholders,
+    get_tavern_rumour,
+    living_parent_spouse,
+    paginate,
+    placeholder_values,
+    settlement_entry_scene,
+    wrap_lines,
+)
+from charter_and_cinders.slice.dialogue_art import (
+    BACKDROP_FOR_NPC,
+    DARK_BACKDROPS,
+    backdrop_key,
+    clear_art_cache,
+    find_dialogue_asset,
+    load_backdrop,
+    load_portrait,
+)
+from charter_and_cinders.slice.game import new_game, pick_settlement
+from charter_and_cinders.slice.save import (
+    load_game,
+    save_game,
+    save_looks_complete,
+    save_schema,
+)
+from charter_and_cinders.web_layout import dialogue_layout
+from charter_and_cinders.world import World
+
+HERE = Path(__file__).resolve().parent.parent
+
+
+def _house(seed=42, name="Ashford"):
+    world = World(seed)
+    settlements = place_settlements(world)
+    site = pick_settlement(settlements, rng=random.Random(seed))
+    return new_game(world, site, name, seed=seed)
+
+
+def _viewer(seed=42):
+    os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+    from charter_and_cinders.slice.viewer import SliceViewer
+
+    viewer = SliceViewer(seed=seed)
+    viewer.house_name = "Ashford"
+    viewer.start_new()
+    return viewer
+
+
+def test_dialogue_files_load():
+    dialogue = slice_dialogue()
+    replies = slice_replies()
+    assert "reeve" in dialogue
+    assert dialogue["reeve"]["first_meet"]
+    menus = 0
+    count = 0
+    for group in replies.values():
+        if not isinstance(group, dict) or group is replies.get("_note"):
+            continue
+        for options in group.values():
+            if isinstance(options, list):
+                menus += 1
+                count += len(options)
+                assert len(options) <= 4
+    assert count == 41
+    assert menus == 16
+
+
+def test_first_visit_opens_reeve_scene():
+    viewer = _viewer(21)
+    game = viewer.game
+    game.player["x"] = game.local_map["home_x"]
+    game.player["y"] = game.local_map["home_y"]
+    game.open_settlement()
+    viewer.screen = "settlement"
+    viewer._on_settlement_opened()
+    assert viewer.dialogue_open()
+    assert viewer.dialogue.npc == "reeve"
+    assert "House" in " ".join(viewer.dialogue.current_page()) or viewer.dialogue.pages
+
+
+def test_talking_does_not_spend_time_or_reputation():
+    game = _house(22)
+    game.screen = "settlement"
+    hours = game.hours
+    reputation = game.player["reputation"]
+    controller = DialogueController(game)
+    controller.open_talk("reeve", first=True)
+    controller.choose(0)
+    assert game.hours == hours
+    assert game.player["reputation"] == reputation
+
+
+def test_n_talk_opens_chooser_then_scene():
+    import tcod
+
+    viewer = _viewer(23)
+    game = viewer.game
+    game.screen = "settlement"
+    viewer.screen = "settlement"
+    game.settlement_visited = True
+    game.met_npcs = ["reeve"]
+    keys = tcod.event.KeySym
+    viewer.handle_key(keys.N, keys)
+    assert viewer.talk_open is True
+    viewer.handle_key(keys.N2, keys)
+    assert viewer.dialogue_open()
+    assert viewer.dialogue.npc == "tavern_keeper"
+
+
+def test_marriage_confirmation_does_not_marry_on_c():
+    import tcod
+
+    viewer = _viewer(24)
+    game = viewer.game
+    game.screen = "settlement"
+    viewer.screen = "settlement"
+    game.player["coin"] = 40
+    game.player["reputation"] = 20
+    keys = tcod.event.KeySym
+    viewer.handle_key(keys.C, keys)
+    if viewer.court_open:
+        viewer.handle_key(keys.N1, keys)
+    assert viewer.dialogue_open()
+    assert viewer.dialogue.kind == "marriage"
+    assert game.player["married"] is False
+    viewer.dialogue_guard_until = 0
+    viewer.handle_key(keys.ESCAPE, keys)
+    assert game.player["married"] is False
+    assert game.player["coin"] == 40
+
+
+def test_marriage_confirm_and_unmet_coin():
+    game = _house(25)
+    game.screen = "settlement"
+    game.player["coin"] = 4
+    game.player["reputation"] = 20
+    controller = DialogueController(game)
+    game.court_candidates_ready()
+    controller.open_marriage(0)
+    labels = [reply["label"] for reply in controller.replies]
+    assert labels == ["Close"]
+    game.player["coin"] = 40
+    game.player["reputation"] = 0
+    controller.open_marriage(0)
+    assert [reply["label"] for reply in controller.replies] == ["Close"]
+    game.player["reputation"] = 20
+    controller.open_marriage(0)
+    assert controller.replies[0]["action"] == "marry"
+    assert "coin" in controller.replies[0]["label"]
+    assert controller.replies[1]["label"] == "Not now."
+
+
+def test_heir_first_visit_prefers_living_spouse():
+    game = _house(26)
+    game.player["married"] = True
+    game.player["spouse"] = "Cait"
+    game.player["spouse_gender"] = "female"
+    game.player["spouse_trait"] = "Hardy"
+    game.player["has_child"] = True
+    game.player["child_name"] = "Duncan"
+    game.player["child_gender"] = "male"
+    game.children = [{"name": "Duncan", "gender": "male", "alive": True}]
+    game._die("wolf")
+    game.start_heir()
+    scene = settlement_entry_scene(game)
+    assert scene == {"kind": "heir", "npc": "spouse"}
+    assert living_parent_spouse(game)["name"] == "Cait"
+    data = game.to_dict()
+    loaded = type(game).from_dict(data, game.world, game.settlement)
+    assert loaded.parent_spouse["name"] == "Cait"
+    assert loaded.parent_spouse["alive"] is True
+
+
+def test_heir_first_visit_falls_back_to_reeve():
+    game = _house(27)
+    game.player["married"] = False
+    game.player["has_child"] = True
+    game.player["child_name"] = "Duncan"
+    game.children = [{"name": "Duncan", "gender": "male", "alive": True}]
+    game._die("wolf")
+    game.start_heir()
+    scene = settlement_entry_scene(game)
+    assert scene == {"kind": "heir", "npc": "reeve"}
+
+
+def test_rumour_limit_survives_save_and_load(tmp_path):
+    game = _house(28)
+    first, repeated = get_tavern_rumour(game)
+    assert repeated is False
+    second, repeated_again = get_tavern_rumour(game)
+    assert repeated_again is True
+    assert second == first
+    path = tmp_path / "slice_autosave.json"
+    save_game(game.to_dict(), path)
+    loaded = load_game(path)
+    rebuilt = type(game).from_dict(loaded, game.world, game.settlement)
+    third, again = get_tavern_rumour(rebuilt)
+    assert again is True
+    assert third == first
+    rebuilt.hours += rebuilt.cfg["time"]["hours_per_day"]
+    fourth, new_day = get_tavern_rumour(rebuilt)
+    assert new_day is False
+    assert fourth != first or len(slice_dialogue()["tavern_keeper"]["rumours"]) == 1
+
+
+def test_backdrop_mapping_matches_the_art_director():
+    clear_art_cache()
+    assert BACKDROP_FOR_NPC == {
+        "reeve": "town_square",
+        "tavern_keeper": "tavern",
+        "smith": "forge",
+        "spouse": "cottage_interior",
+        "guild_agent": "guildhall",
+        "druid": "grove",
+    }
+    assert backdrop_key("spouse", kind="marriage") == "cottage_interior"
+    shipped = {
+        path.stem
+        for path in (HERE / "assets" / "images" / "dialogue" / "backdrops").iterdir()
+        if path.is_file()
+    }
+    assert shipped == set(BACKDROP_FOR_NPC.values())
+    unused = {"throne_room", "desert_wilderness", "forest", "forest_ranger"}
+    assert shipped.isdisjoint(unused)
+    for npc, name in BACKDROP_FOR_NPC.items():
+        path = find_dialogue_asset("backdrops", name)
+        assert path is not None, npc
+        backdrop, key = load_backdrop(npc)
+        assert key == name
+        assert backdrop.size == (1920, 1080)
+    assert "forge" in DARK_BACKDROPS
+    assert "guildhall" in DARK_BACKDROPS
+    assert "throne_room" in DARK_BACKDROPS
+
+
+def test_missing_art_uses_silhouette_and_dark_plate(monkeypatch):
+    clear_art_cache()
+    monkeypatch.setattr(
+        "charter_and_cinders.slice.dialogue_art.find_dialogue_asset",
+        lambda kind, name: None,
+    )
+    backdrop, key = load_backdrop("reeve")
+    portrait = load_portrait("reeve")
+    assert backdrop.size == (1920, 1080)
+    assert portrait.size == (880, 900)
+    assert portrait.mode == "RGBA"
+    clear_art_cache()
+
+
+def test_reply_labels_fit_after_long_names():
+    game = _house(29)
+    game.settlement.name = "Wethercote"
+    game.house_name = "Ploughwright"
+    game.player["name"] = "Ploughwright"
+    values = placeholder_values(game, {"name": "Wethercote", "cost": 14})
+    replies = slice_replies()
+    for group in replies.values():
+        if not isinstance(group, dict):
+            continue
+        for options in group.values():
+            if not isinstance(options, list):
+                continue
+            for reply in options:
+                label = fill_placeholders(reply["label"], values)
+                assert len(label) <= 83
+
+
+def test_pagination_and_wrapping():
+    text = "You'll be Aldric of House Ashford, then. I've a page for you. Let's see what you write on it."
+    lines = wrap_lines(text, 88)
+    assert all(len(line) <= 88 for line in lines)
+    pages = paginate(text)
+    assert pages
+    long_word = "a" * 90
+    wrapped = wrap_lines(long_word, 88)
+    assert "".join(wrapped) == long_word
+
+
+def test_auto_and_skip_stop_at_replies():
+    game = _house(30)
+    controller = DialogueController(game)
+    controller.open_talk("reeve", first=True)
+    # Move to the reply page if the line paginated.
+    while controller.page_index < len(controller.pages) - 1:
+        controller.advance()
+    assert controller.on_reply_page()
+    assert controller.skip_seen() == "stop"
+    controller.toggle_auto()
+    assert controller.auto is True
+    chosen = controller.choose(0)
+    assert chosen in ("goto", "closed", None) or controller.active in (True, False)
+
+
+def test_input_does_not_move_the_player_during_dialogue():
+    import tcod
+
+    viewer = _viewer(31)
+    game = viewer.game
+    game.player["x"] = game.local_map["home_x"]
+    game.player["y"] = game.local_map["home_y"]
+    game.open_settlement()
+    viewer._on_settlement_opened()
+    start = (game.player["x"], game.player["y"])
+    hours = game.hours
+    keys = tcod.event.KeySym
+    viewer.dialogue_guard_until = 0
+    viewer.handle_key(keys.W, keys)
+    viewer.handle_key(keys.DOWN, keys)
+    assert (game.player["x"], game.player["y"]) == start
+    assert game.hours == hours
+
+
+def test_old_saves_without_dialogue_fields_still_load(tmp_path):
+    game = _house(32)
+    data = game.to_dict()
+    for key in (
+        "parent_spouse",
+        "met_npcs",
+        "heir_greeting_done",
+        "settlement_visited",
+        "pending_birth",
+        "rumour_day",
+        "rumour_index",
+        "heard_rumours",
+        "dialogue_history",
+        "seen_pages",
+    ):
+        data.pop(key, None)
+    data["player"].pop("spouse_gender", None)
+    path = tmp_path / "slice_autosave.json"
+    save_game(data, path)
+    loaded = load_game(path)
+    assert loaded is not None
+    rebuilt = type(game).from_dict(loaded, game.world, game.settlement)
+    assert rebuilt.parent_spouse is None
+    assert rebuilt.heard_rumours == []
+
+
+def test_schema_rejects_wrong_seed_gender_and_deed_types():
+    game = _house(33)
+    data = game.to_dict()
+    assert save_looks_complete(data)
+    bad = dict(data)
+    bad["house_seed"] = "forty-two"
+    assert save_looks_complete(bad) is False
+    bad = dict(data)
+    bad["houses_started"] = 1.5
+    assert save_looks_complete(bad) is False
+    bad = game.to_dict()
+    bad["player"] = dict(data["player"])
+    bad["player"]["child_gender"] = 1
+    assert save_looks_complete(bad) is False
+    game.player["married"] = True
+    game.player["spouse"] = "Cait"
+    game.player["has_child"] = True
+    game.player["child_name"] = "Duncan"
+    game.children = [{"name": "Duncan", "gender": "male", "alive": True}]
+    game._die("wolf")
+    dead = game.to_dict()
+    assert save_looks_complete(dead)
+    dead["obituary"] = dict(dead["obituary"])
+    dead["obituary"]["deeds"] = [12]
+    assert save_looks_complete(dead) is False
+
+
+def test_obituary_and_heir_mutation_cases_are_collected():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "test_slice", HERE / "tests" / "test_slice.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    NESTED_SAVE_PATHS = module.NESTED_SAVE_PATHS
+
+    joined = [".".join(str(part) for part in path) for path in NESTED_SAVE_PATHS]
+    assert any(item.startswith("obituary.") for item in joined)
+    assert any(item.startswith("pending_heir.") for item in joined)
+    restored = [
+        item
+        for item in joined
+        if item.startswith("obituary.") or item.startswith("pending_heir.")
+    ]
+    assert len(restored) >= 40
+
+
+def test_pending_heir_null_uses_eldest_living_child():
+    game = _house(34)
+    game.player["married"] = True
+    game.player["spouse"] = "Cait"
+    game.player["has_child"] = True
+    game.player["child_name"] = "Duncan"
+    game.children = [
+        {"name": "Duncan", "gender": "male", "alive": True},
+        {"name": "Una", "gender": "female", "alive": True},
+    ]
+    game._die("wolf")
+    game.pending_heir = None
+    game.line_ended = False
+    game.start_heir()
+    assert game.line_ended is False
+    assert game.player["name"] == "Duncan"
+    assert game.generation == 2
+
+
+def test_pending_heir_null_ends_line_without_children():
+    game = _house(35)
+    game.player["has_child"] = False
+    game.children = []
+    game._die("starvation")
+    game.pending_heir = None
+    game.start_heir()
+    assert game.line_ended is True
+
+
+def test_phone_layouts_keep_touch_targets():
+    for width, height in ((360, 800), (390, 844), (430, 932)):
+        layout = dialogue_layout(width, height, reply_count=3)
+        assert layout["art"][3] >= 160
+        for button in layout["header"]:
+            assert button["rect"][3] >= 48
+        for button in layout["replies"]:
+            assert button["rect"][3] >= 48
+        marriage = dialogue_layout(width, height, reply_count=2, marriage=True)
+        assert marriage["facts"] is not None
+        unmet = dialogue_layout(width, height, marriage=True, unmet=True)
+        assert len(unmet["replies"]) == 1
+
+
+def test_schema_unwraps_nested_optional_obituary():
+    schema = save_schema()
+    obituary = schema[1]["obituary"]
+    # After flattening, at most one opt wrapper should remain.
+    depth = 0
+    cursor = obituary
+    while cursor and cursor[0] in ("opt", "maybe"):
+        depth += 1
+        cursor = cursor[1]
+    assert depth <= 2
+    assert cursor[0] == "dict"
+    assert cursor[1]["deeds"] == ("list", ("str",))

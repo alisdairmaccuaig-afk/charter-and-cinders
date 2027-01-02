@@ -1,0 +1,58 @@
+{
+  "_note": "Rhona, slice dialogue v1. Pick one line at random per context. Placeholders: {name} {house} {ancestor} {settlement} {child_sex} {child_name}. 'first_meet' plays once per character; 'heir' lines play the first visit after a succession. Keep lines short for the dialogue box.",
+  "reeve": {
+    "role": "Keeps the village ledger, buys goods, judges reputation.",
+    "first_meet": ["You'll be {name} of House {house}, then. I've a page for you. Let's see what you write on it."],
+    "greeting": ["Back again, {name}? The ledger's open.", "Mind the mud. What've you brought?", "The village doesn't run on good intentions. What's for sale?"],
+    "sell": ["Fair weight, fair coin. Don't look at me like that.", "I'll take it. {settlement} eats because folk like you go out."],
+    "low_rep": ["I don't know you well enough to trust you yet. Sell honest, and that'll change."],
+    "high_rep": ["Folk speak well of House {house} these days. Don't waste it."],
+    "boar_kill": ["Another grey boar? Good riddance. Folk sleep easier for you.", "The beasts are turning wrong upstream. Keep killing them and the village won't forget."],
+    "bandit_kill": ["Bandits, is it? You've done {settlement} a kindness. I'll mark it."],
+    "heir": ["{ancestor} was a good name in this ledger. Let's see if you keep it that way."]
+  },
+  "tavern_keeper": {
+    "role": "Sells food, gossips, gives rumours and secret hints.",
+    "first_meet": ["New face! Sit down before you fall down. Stew's hot and the ale's honest."],
+    "greeting": ["Ah, {name}! The usual?", "You look like the woods chewed you up and spat you out. Sit.", "Shut the door, you're letting the weather in."],
+    "buy_food": ["Bread, cheese and a bit of salt pork. You'll not starve on my watch.", "Eat. Dead folk don't pay their tab."],
+    "starving": ["When did you last eat, {name}? Don't answer. Sit down."],
+    "rumours": ["They say the guild forge at the river runs all night now. The fish have gone strange.", "Old Tam swears there's a standing stone in the hills that hums when no one's near it.", "A merchant was asking who owns the grove. Nobody liked the question."],
+    "heir": ["You've your {ancestor}'s look about the eyes. First drink's on the house. To absent friends."]
+  },
+  "smith": {
+    "role": "Sells tools and weapons; a window on conventional industry.",
+    "first_meet": ["Don't touch that, it's hot. Everything in here's hot. What do you need?"],
+    "greeting": ["Iron doesn't wait, {name}. Neither do I.", "Good coal, good steel, no nonsense. What'll it be?"],
+    "buy": ["That'll hold an edge longer than you'll hold a grudge.", "Keep it oiled and it'll see your grandchildren."],
+    "guild_opinion": ["The guild men say I'm a fool for sweating at a bellows when a flask of blue'll do it for ten. Maybe. My fire doesn't turn the grass grey.", "Coal's dirty, aye. But it's honest dirt."],
+    "heir": ["I made {ancestor}'s first axe. Let's see if I make your last."]
+  },
+  "spouse": {
+    "role": "Courtship and marriage; later the home and children.",
+    "first_meet": ["You're the one from House {house}? I'd heard you were taller."],
+    "court_low_rep": ["My father says to marry a name, not a face. Make yours worth something first."],
+    "court_no_coin": ["I like you well enough. But love doesn't mend a roof, {name}."],
+    "court_accept": ["Then it's settled. We'll swear at the grove, like our grandparents did.", "Yes. Now don't go getting yourself killed before the wedding."],
+    "married_greeting": ["You're home. Sit, I'll not ask where the blood came from.", "The little one's been asking for you."],
+    "child_born": ["It's a {child_sex}. We'll call them {child_name}. House {house} goes on."],
+    "heir": ["They buried {ancestor} by the old wall. You're the head of the house now. Don't make me bury you too."]
+  },
+  "guild_agent": {
+    "role": "Buys ore and herbs at a premium, tempts the house toward aether.",
+    "first_meet": ["A pleasure. The Guild is always looking for capable people. Capable and discreet."],
+    "greeting": ["{name}. Still scraping by on honest work? How quaint.", "The Guild pays better than the reeve. Ask anyone who's stopped asking."],
+    "offer": ["Bring me ore and I'll pay a third more than the reeve. No questions.", "There's a grove up the hill that's doing nothing but sitting there. Think about it."],
+    "blight_deflect": ["Grey grass? Dry summer. Twisted boars? Bad breeding. Progress always has its doubters."],
+    "heir": ["Condolences on {ancestor}. The Guild remembers its friends. And the others."]
+  },
+  "druid": {
+    "role": "Keeper of the grove; oaths, blight and the old ways.",
+    "first_meet": ["Every house swore to the land, {name}. Yours too. Do you remember the words?"],
+    "greeting": ["The stones are quieter this season.", "Walk softly. The grove is listening."],
+    "oath": ["Put your hand on the stone. Swear to take no more than the land can give. Then mean it."],
+    "blight": ["Smell that? Ash. The land doesn't forget what's taken from it.", "Every flask they fill is a year this grove won't get back."],
+    "grove_friend": ["The beasts step aside for you. The land remembers kindness too."],
+    "heir": ["{ancestor} swore at this stone. The oath passed to you the moment their heart stopped. Whether you keep it is your own business."]
+  }
+}

@@ -212,6 +212,7 @@ class WebGame:
         self.chooser = None
         self.groups_hit = None
         self.confirm_new_world = False
+        self.dialogue_state = None
         self.scaled_key = None
         self.scaled_surface = None
         self.scaled_origin = (0, 0)
@@ -695,6 +696,18 @@ class WebGame:
             selected, self.message, round(self.panel_scroll, 1), muted, date, size,
             self.confirm_new_world, self.legend_open, self.groups_expanded,
             None if self.chooser is None else tuple(self.chooser),
+            None if getattr(self, "dialogue_state", None) is None else True,
+        )
+
+    def _draw_dialogue(self):
+        """Draw a full dialogue scene when the slice has opened one."""
+        from charter_and_cinders.slice.dialogue_web import draw_phone_dialogue
+
+        draw_phone_dialogue(
+            self.screen,
+            self.dialogue_state,
+            insets=self._safe_insets(),
+            font_loader=self._font_px,
         )
 
     def draw(self):
@@ -702,6 +715,8 @@ class WebGame:
             self._draw_title()
         elif self.phase == "loading":
             self._draw_loading()
+        elif getattr(self, "dialogue_state", None):
+            self._draw_dialogue()
         else:
             self._draw_play()
 
