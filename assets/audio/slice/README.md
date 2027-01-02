@@ -15,9 +15,12 @@ All files are 44.1 kHz. OGG Vorbis quality 5. Short effects are mono; the death 
 | `sfx_pickup.wav` | 0.30 s | -3.0 dBFS | -3.0 dBTP | n/a (too short) | Gathering or picking up a resource. |
 | `sting_death.ogg` | 3.30 s | -5.0 dBFS | -5.0 dBTP | -16.1 LUFS | Character death, for the obituary and heir succession. |
 | `sting_death.wav` | 3.30 s | -4.9 dBFS | -4.9 dBTP | -16.0 LUFS | Character death, for the obituary and heir succession. |
-| `amb_local.ogg` | 30.00 s | -14.6 dBFS | -14.6 dBTP | -26.1 LUFS | Quiet background on the local map; play with looping enabled. |
-| `amb_local.wav` | 30.00 s | -14.6 dBFS | -14.6 dBTP | -26.0 LUFS | Quiet background on the local map; play with looping enabled. |
+| `amb_local.ogg` | 30.00 s | n/a | -7.3 dBTP | -20.0 LUFS | Background on the local map; play with looping enabled. |
+| `sting_sell.ogg` | 0.60 s | n/a | n/a | n/a | Successful Sell in the settlement. |
+| `sting_buy.ogg` | 0.60 s | n/a | n/a | n/a | Successful Buy in the settlement. |
+| `sting_marriage.ogg` | 2.80 s | n/a | n/a | n/a | Wedding, when a marriage succeeds. |
+| `sting_birth.ogg` | 2.30 s | n/a | n/a | n/a | A child is born. Play at about 80% volume. |
 
-The death sting is in D minor. amb_local is a continuous 30-second loop; do not add silence, fades or gaps between repeats.
+The death sting is in D minor. amb_local is a continuous 30-second loop; do not add silence, fades or gaps between repeats. Missing files fail silently.
 
 Regenerate with python3 generate_slice_audio.py. Requires numpy, scipy, FluidSynth, sox, ffmpeg and the FluidR3_GM soundfont (MIT licence), used for harp, lute and strings.

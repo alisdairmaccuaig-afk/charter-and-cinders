@@ -31,8 +31,9 @@ loop point.
 ## Sound effects
 
 The first playable slice keeps its sounds in `slice/`. See `slice/README.md`.
-Hits, pickup and the death sting are one-shots. `amb_local.ogg` loops on the
-local map with no fade. The heir-succession moment reuses the `title` theme.
+Hits, pickup, sell, buy, marriage, birth and death are one-shots. `amb_local.ogg`
+loops on the local map with no fade. The heir-succession moment reuses the
+`title` theme. Missing slice files fail silently.
 
 Put one-shot effects in `sfx/`, named after the action:
 

@@ -4,6 +4,8 @@ Drawing and keys live here. Rules stay in game.py so tests can run
 without a window.
 """
 
+import time
+
 import tcod
 import tcod.event
 
@@ -33,6 +35,7 @@ from charter_and_cinders.slice.data import slice_config, slice_story, trait_by_n
 from charter_and_cinders.slice.game import (
     SliceGame,
     new_game,
+    next_house_seed,
     pick_settlement,
     terrain_colour,
     terrain_glyph,
@@ -67,6 +70,12 @@ class SliceViewer:
         self.buy_open = False
         self.buy_index = 0
         self.confirm_quit = False
+        # First house uses --seed N. Each later house in this session rolls
+        # a fresh seed so the founder, map and RNG are not a replay.
+        self.houses_started = 0
+        # After succession, keep the title theme until the first move or a
+        # few seconds have passed, then switch to the local ambience.
+        self.title_hold_until = None
         self.message = "Name your house, then press Enter."
         self.save_data = load_game()
         if self.save_data is None and slice_save.LAST_LOAD_WARNING:
@@ -74,9 +83,16 @@ class SliceViewer:
         surnames = slice_story_surnames()
         self.house_name = surnames[0] if surnames else ""
 
+    def house_seed(self):
+        """First house uses the launch seed. Later houses get seed + count."""
+        return next_house_seed(self.seed, self.houses_started)
+
     def start_new(self):
         name = self.house_name.strip() or self.settlement.name
-        self.game = new_game(self.world, self.settlement, name, seed=self.seed)
+        house_seed = self.house_seed()
+        self.houses_started += 1
+        self.game = new_game(self.world, self.settlement, name, seed=house_seed)
+        self.game.houses_started = self.houses_started
         self.screen = "map"
         self._show_start_hints()
         self.message = self.game.log[-1]
@@ -94,6 +110,7 @@ class SliceViewer:
         self.settlement = site
         try:
             self.game = SliceGame.from_dict(data, self.world, site)
+            self.houses_started = int(self.game.houses_started or 1)
             alive = bool(self.game.player and self.game.player["alive"])
         except (KeyError, TypeError, ValueError):
             slice_save._quarantine_save(slice_save.default_save_path())
@@ -157,7 +174,8 @@ class SliceViewer:
             elif key == keys.UP:
                 self.family_index = max(0, self.family_index - 1)
             elif key == keys.DOWN:
-                self.family_index += 1
+                people = family_tree_people(self.game)
+                self.family_index = min(self.family_index + 1, max(0, len(people) - 1))
             return True
         if self.game.screen == "settlement":
             return self._key_settlement(key, keys)
@@ -195,10 +213,8 @@ class SliceViewer:
         game = self.game
         direction = _direction_for_key(key, keys)
         if direction:
-            before_hp = game.player["hp"]
+            self._finish_succession_music()
             game.step(direction)
-            if game.player["hp"] < before_hp or _just_fought(game):
-                audio.play_slice_hit()
             self._after_action()
             return True
         if key == keys.G:
@@ -265,24 +281,19 @@ class SliceViewer:
             self._activate_settlement_choice()
             return True
         if key == keys.S:
-            game.sell_all()
-            self._after_action()
+            self._sell()
             return True
         if key == keys.D:
-            game.buy("food")
-            self._after_action()
+            self._buy("food")
             return True
         if key == keys.T:
-            game.buy("tool")
-            self._after_action()
+            self._buy("tool")
             return True
         if key == keys.W:
-            game.buy("weapon")
-            self._after_action()
+            self._buy("weapon")
             return True
         if key == keys.B:
-            game.buy("bandage")
-            self._after_action()
+            self._buy("bandage")
             return True
         if key == keys.R:
             game.rest()
@@ -304,7 +315,8 @@ class SliceViewer:
         choice = self.settlement_index
         game = self.game
         if choice == 0:
-            game.sell_all()
+            self._sell()
+            return
         elif choice == 1:
             self.buy_open = True
             self.buy_index = 0
@@ -337,7 +349,8 @@ class SliceViewer:
             self.game.start_heir()
             self.screen = "map"
             audio.play_music("title")
-            audio.play_music("amb_local", fade_ms=0)
+            # Let the title theme sit for the succession moment.
+            self.title_hold_until = time.monotonic() + 3.0
             self._autosave()
             return True
         return True
@@ -355,8 +368,7 @@ class SliceViewer:
             return
         candidates = game.court_candidates_ready()
         if len(candidates) <= 1:
-            game.marry(0)
-            self._after_action()
+            self._marry(0)
             return
         self.court_open = True
         self.court_index = 0
@@ -379,19 +391,16 @@ class SliceViewer:
         }
         if key in number_keys and number_keys[key] < len(candidates):
             self.court_index = number_keys[key]
-            game.marry(self.court_index)
+            self._marry(self.court_index)
             self.court_open = False
-            self._after_action()
             return True
         if key in (keys.RETURN, keys.KP_ENTER):
-            game.marry(self.court_index)
+            self._marry(self.court_index)
             self.court_open = False
-            self._after_action()
             return True
         return True
 
     def _key_buy(self, key, keys):
-        game = self.game
         items = ("food", "tool", "weapon", "bandage")
         if key == keys.ESCAPE:
             self.buy_open = False
@@ -405,12 +414,10 @@ class SliceViewer:
         shortcuts = {keys.D: 0, keys.T: 1, keys.W: 2, keys.B: 3, keys.N1: 0, keys.N2: 1, keys.N3: 2, keys.N4: 3}
         if key in shortcuts:
             self.buy_index = shortcuts[key]
-            game.buy(items[self.buy_index])
-            self._after_action()
+            self._buy(items[self.buy_index])
             return True
         if key in (keys.RETURN, keys.KP_ENTER):
-            game.buy(items[self.buy_index])
-            self._after_action()
+            self._buy(items[self.buy_index])
             return True
         return True
 
@@ -423,8 +430,26 @@ class SliceViewer:
         self.message = "Still playing. Autosave kept."
         return True
 
+    def _sell(self):
+        earned = self.game.sell_all()
+        if earned:
+            audio.play_slice_sfx("sell")
+        self._after_action()
+
+    def _buy(self, item):
+        if self.game.buy(item):
+            audio.play_slice_sfx("buy")
+        self._after_action()
+
+    def _marry(self, candidate_index):
+        if self.game.marry(candidate_index):
+            audio.play_slice_sfx("marriage")
+        self._after_action()
+
     def _after_action(self):
         game = self.game
+        self._play_combat_hits()
+        self._play_birth_stings()
         if game.player and game.player["alive"]:
             game.maybe_show_hints()
         if game.log:
@@ -434,6 +459,39 @@ class SliceViewer:
             audio.play_slice_sfx("death")
             audio.play_music("title")
         self._autosave()
+
+    def _play_birth_stings(self):
+        """Play the birth sting at about 80% volume for each new child."""
+        game = self.game
+        if game is None:
+            return
+        births = int(getattr(game, "births_this_action", 0) or 0)
+        game.births_this_action = 0
+        for _ in range(births):
+            audio.play_slice_sfx("birth", volume=audio.BIRTH_STING_VOLUME)
+
+    def _play_combat_hits(self):
+        """Play a hit sound for every damaging blow since the last action."""
+        game = self.game
+        if game is None:
+            return
+        hits = int(getattr(game, "combat_hits", 0) or 0)
+        game.combat_hits = 0
+        for _ in range(hits):
+            audio.play_slice_hit()
+
+    def maybe_finish_succession_music(self):
+        """After a few seconds on the map, leave the title theme for ambience."""
+        if self.title_hold_until is None:
+            return
+        if time.monotonic() >= self.title_hold_until:
+            self._finish_succession_music()
+
+    def _finish_succession_music(self):
+        if self.title_hold_until is None:
+            return
+        self.title_hold_until = None
+        audio.play_music("amb_local", fade_ms=0)
 
     def _autosave(self):
         if self.game is not None:
@@ -844,36 +902,25 @@ class SliceViewer:
         console.draw_rect(0, 1, 58, MAP_HEIGHT, ord(" "), bg=(12, 10, 8))
         console.print(2, 2, f"FAMILY TREE - House {self.game.house_name}", fg=HEADING)
         console.print(2, 3, "Ancestors at the top; latest heir at the bottom.", fg=MUTED)
-        people = list(self.game.family)
-        if self.game.player and self.game.player["alive"]:
-            people.append({
-                "name": self.game.player["name"],
-                "generation": self.game.generation,
-                "age": self.game.player["age"],
-                "born_age": self.game.player["born_age"],
-                "trait": self.game.player["trait"],
-                "spouse": self.game.player["spouse"],
-                "cause": None,
-                "alive": True,
-            })
+        people = family_tree_people(self.game)
         if people:
             self.family_index = min(self.family_index, len(people) - 1)
+        lines = family_tree_lines(people, self.game.house_name, self.family_index)
         row = 5
-        for i, person in enumerate(people[:6]):
-            mark = ">" if i == self.family_index else " "
-            if person.get("alive"):
-                status = f"{mark} {person['generation']}  @ {person['name']} {self.game.house_name}  [You]"
-                detail = f"     Age {person['age']} | {person.get('trait') or 'None'} | Alive"
-            else:
-                status = f"{mark} {person['generation']}  † {person['name']} {self.game.house_name}"
-                detail = f"     Age {person.get('born_age', 16)}-{person['age']} | {person.get('trait') or 'None'} | {person.get('cause', '')}"
-            console.print(2, row, clip(status, 54), fg=TEXT)
-            console.print(2, row + 1, clip(detail, 54), fg=MUTED)
-            console.print(2, row + 2, f"     Spouse: {person.get('spouse') or 'None'}", fg=MUTED)
-            if i < len(people) - 1:
-                console.print(2, row + 3, "     |", fg=MUTED)
-                console.print(2, row + 4, "     v", fg=MUTED)
-            row += 6
+        max_row = 41
+        start = _family_scroll_start(lines, self.family_index, max_row - row)
+        visible = lines[start:]
+        hidden_below = 0
+        for line in visible:
+            if row >= max_row:
+                hidden_below += 1
+                continue
+            console.print(2, row, clip(line, 54), fg=TEXT)
+            row += 1
+        hidden_above = start
+        if hidden_above or hidden_below:
+            more = hidden_above + hidden_below
+            console.print(2, min(row, max_row), f"+{more} more", fg=MUTED)
         heir_line = "Heir: None yet"
         if self.game.player and self.game.player["has_child"]:
             heir_line = f"Heir: {self.game.player['child_name']}"
@@ -1002,6 +1049,10 @@ def run_slice(seed=42, settlement=None, world=None, settlements=None,
     tileset = load_tileset()
     window_w, window_h = starting_window_size()
     audio.init_audio()
+    # If the world viewer left the title theme playing, keep it. Otherwise
+    # start it so name entry is not silent.
+    if audio.current_track() != "title":
+        audio.play_music("title")
     keys = tcod.event.KeySym
     flags = tcod.sdl.video.WindowFlags.RESIZABLE
     with tcod.context.new(width=window_w, height=window_h, tileset=tileset,
@@ -1029,6 +1080,7 @@ def run_slice(seed=42, settlement=None, world=None, settlements=None,
                         break
             else:
                 events = tcod.event.wait(0.05)
+            viewer.maybe_finish_succession_music()
             for event in events:
                 event = context.convert_event(event)
                 if isinstance(event, tcod.event.Quit):
@@ -1073,11 +1125,88 @@ def _settlement_from_save(settlements, data):
     return settlement_at(settlements, info.get("x", -1), info.get("y", -1))
 
 
-def _just_fought(game):
-    if not game.log:
-        return False
-    last = game.log[-1]
-    return last.startswith("You hit") or "hits you" in last
+def family_tree_lines(people, house_name, selected_index):
+    """Draw ancestors in a line, then siblings indented under their parent."""
+    lines = []
+    adults = [person for person in people if not person.get("child")]
+    children = [person for person in people if person.get("child")]
+    for i, person in enumerate(adults):
+        index = people.index(person)
+        mark = ">" if index == selected_index else " "
+        if person.get("alive"):
+            lines.append(f"{mark} {person['generation']}  @ {person['name']} {house_name}  [You]")
+            lines.append(f"     Age {person['age']} | {person.get('trait') or 'None'} | Alive")
+        else:
+            lines.append(f"{mark} {person['generation']}  † {person['name']} {house_name}")
+            lines.append(
+                f"     Age {person.get('born_age', 16)}-{person['age']} | "
+                f"{person.get('trait') or 'None'} | {person.get('cause', '')}"
+            )
+        lines.append(f"     Spouse: {person.get('spouse') or 'None'}")
+        if i < len(adults) - 1:
+            lines.append("     |")
+            lines.append("     v")
+    if children:
+        lines.append("     |")
+        for i, person in enumerate(children):
+            index = people.index(person)
+            mark = ">" if index == selected_index else " "
+            branch = "└─" if i == len(children) - 1 else "├─"
+            lines.append(f"     {branch} {mark} {person['name']} {house_name}  Child")
+    return lines
+
+
+def _family_scroll_start(lines, selected_index, window):
+    """Keep the selected person's first line inside the visible window."""
+    if len(lines) <= window:
+        return 0
+    # Adults take several lines; children are one line each. Start near the top
+    # unless the selection would fall below the window.
+    selected_line = 0
+    seen = -1
+    for i, line in enumerate(lines):
+        if line.startswith(">"):
+            seen += 1
+            selected_line = i
+            break
+        if "├─ >" in line or "└─ >" in line:
+            selected_line = i
+            break
+    start = 0
+    if selected_line >= window:
+        start = selected_line - window + 1
+    return max(0, min(start, max(0, len(lines) - window)))
+
+
+def family_tree_people(game):
+    """Ancestors, the living player, then living children under that parent."""
+    people = list(game.family)
+    if game.player and game.player["alive"]:
+        people.append({
+            "name": game.player["name"],
+            "generation": game.generation,
+            "age": game.player["age"],
+            "born_age": game.player["born_age"],
+            "trait": game.player["trait"],
+            "spouse": game.player["spouse"],
+            "cause": None,
+            "alive": True,
+        })
+    for child in game.children:
+        if not child.get("alive", True):
+            continue
+        people.append({
+            "name": child["name"],
+            "generation": game.generation + 1,
+            "age": 0,
+            "born_age": 0,
+            "trait": None,
+            "spouse": None,
+            "cause": None,
+            "alive": True,
+            "child": True,
+        })
+    return people
 
 
 def _print_wrapped(console, x, y, text, width, bg=None):

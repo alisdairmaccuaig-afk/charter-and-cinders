@@ -9,7 +9,7 @@ The audio team drops files into assets/audio/:
   war.ogg           looping war theme (also war_theme.ogg)
   industry.ogg      looping industry waltz (also industry_theme.ogg)
   sfx/<name>.ogg    one-shot sound effects, played by name
-  slice/*.ogg       first-slice hits, pickup, death sting and local ambience
+  slice/*.ogg       first-slice hits, pickup, stingers and local ambience
 
 Call play_music("title"), play_music("war") or play_music("industry").
 The slice also asks for play_music("amb_local") and the slice sound helpers.
@@ -25,7 +25,7 @@ TRACKS = {
     "title": ("title.ogg", "title_theme.ogg"),
     "war": ("war.ogg", "war_theme.ogg"),
     "industry": ("industry.ogg", "industry_theme.ogg"),
-    # Quiet local-map loop. Played with no fade so the 30 s loop stays seamless.
+    # Local-map loop at about -20 LUFS. Played with no fade so the 30 s loop stays seamless.
     "amb_local": ("slice/amb_local.ogg",),
 }
 
@@ -34,7 +34,13 @@ SLICE_HITS = ("slice/sfx_hit.ogg", "slice/sfx_hit_2.ogg", "slice/sfx_hit_3.ogg")
 SLICE_SFX = {
     "pickup": ("slice/sfx_pickup.ogg",),
     "death": ("slice/sting_death.ogg",),
+    "sell": ("slice/sting_sell.ogg",),
+    "buy": ("slice/sting_buy.ogg",),
+    "marriage": ("slice/sting_marriage.ogg",),
+    "birth": ("slice/sting_birth.ogg",),
 }
+# Birth sting sits a little under the other one-shots.
+BIRTH_STING_VOLUME = 0.8
 
 # Short fade when swapping themes. pygame's music channel can fade out,
 # then fade the next track in. A true overlap is not available there.
@@ -257,24 +263,28 @@ def play_slice_hit():
     return _play_sound_file(name, path)
 
 
-def play_slice_sfx(name):
-    """Play a named slice sound: 'pickup' or 'death'."""
+def play_slice_sfx(name, volume=1.0):
+    """Play a named slice sound: pickup, death, sell, buy, marriage or birth.
+
+    Missing files, mute, or a silent fallback all do nothing.
+    """
     if _muted or not init_audio():
         return False
     relatives = SLICE_SFX.get(name, ())
     for relative in relatives:
         path = _find_relative(relative)
         if path is not None:
-            return _play_sound_file(relative, path)
+            return _play_sound_file(relative, path, volume=volume)
     return False
 
 
-def _play_sound_file(cache_key, path):
+def _play_sound_file(cache_key, path, volume=1.0):
     try:
         sound = _sounds.get(cache_key)
         if sound is None:
             sound = _mixer.Sound(str(path))
             _sounds[cache_key] = sound
+        sound.set_volume(float(volume))
         sound.play()
         return True
     except Exception:
