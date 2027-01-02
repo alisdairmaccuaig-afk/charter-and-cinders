@@ -174,7 +174,8 @@ class SliceViewer:
             elif key == keys.UP:
                 self.family_index = max(0, self.family_index - 1)
             elif key == keys.DOWN:
-                self.family_index += 1
+                people = family_tree_people(self.game)
+                self.family_index = min(self.family_index + 1, max(0, len(people) - 1))
             return True
         if self.game.screen == "settlement":
             return self._key_settlement(key, keys)
@@ -904,25 +905,22 @@ class SliceViewer:
         people = family_tree_people(self.game)
         if people:
             self.family_index = min(self.family_index, len(people) - 1)
+        lines = family_tree_lines(people, self.game.house_name, self.family_index)
         row = 5
-        for i, person in enumerate(people[:6]):
-            mark = ">" if i == self.family_index else " "
-            if person.get("child"):
-                status = f"{mark} {person['generation']}    {person['name']} {self.game.house_name}"
-                detail = "     Child | Alive"
-            elif person.get("alive"):
-                status = f"{mark} {person['generation']}  @ {person['name']} {self.game.house_name}  [You]"
-                detail = f"     Age {person['age']} | {person.get('trait') or 'None'} | Alive"
-            else:
-                status = f"{mark} {person['generation']}  † {person['name']} {self.game.house_name}"
-                detail = f"     Age {person.get('born_age', 16)}-{person['age']} | {person.get('trait') or 'None'} | {person.get('cause', '')}"
-            console.print(2, row, clip(status, 54), fg=TEXT)
-            console.print(2, row + 1, clip(detail, 54), fg=MUTED)
-            console.print(2, row + 2, f"     Spouse: {person.get('spouse') or 'None'}", fg=MUTED)
-            if i < len(people) - 1:
-                console.print(2, row + 3, "     |", fg=MUTED)
-                console.print(2, row + 4, "     v", fg=MUTED)
-            row += 6
+        max_row = 41
+        start = _family_scroll_start(lines, self.family_index, max_row - row)
+        visible = lines[start:]
+        hidden_below = 0
+        for line in visible:
+            if row >= max_row:
+                hidden_below += 1
+                continue
+            console.print(2, row, clip(line, 54), fg=TEXT)
+            row += 1
+        hidden_above = start
+        if hidden_above or hidden_below:
+            more = hidden_above + hidden_below
+            console.print(2, min(row, max_row), f"+{more} more", fg=MUTED)
         heir_line = "Heir: None yet"
         if self.game.player and self.game.player["has_child"]:
             heir_line = f"Heir: {self.game.player['child_name']}"
@@ -1125,6 +1123,59 @@ def _settlement_from_save(settlements, data):
         if settlement.id == info.get("id"):
             return settlement
     return settlement_at(settlements, info.get("x", -1), info.get("y", -1))
+
+
+def family_tree_lines(people, house_name, selected_index):
+    """Draw ancestors in a line, then siblings indented under their parent."""
+    lines = []
+    adults = [person for person in people if not person.get("child")]
+    children = [person for person in people if person.get("child")]
+    for i, person in enumerate(adults):
+        index = people.index(person)
+        mark = ">" if index == selected_index else " "
+        if person.get("alive"):
+            lines.append(f"{mark} {person['generation']}  @ {person['name']} {house_name}  [You]")
+            lines.append(f"     Age {person['age']} | {person.get('trait') or 'None'} | Alive")
+        else:
+            lines.append(f"{mark} {person['generation']}  † {person['name']} {house_name}")
+            lines.append(
+                f"     Age {person.get('born_age', 16)}-{person['age']} | "
+                f"{person.get('trait') or 'None'} | {person.get('cause', '')}"
+            )
+        lines.append(f"     Spouse: {person.get('spouse') or 'None'}")
+        if i < len(adults) - 1:
+            lines.append("     |")
+            lines.append("     v")
+    if children:
+        lines.append("     |")
+        for i, person in enumerate(children):
+            index = people.index(person)
+            mark = ">" if index == selected_index else " "
+            branch = "└─" if i == len(children) - 1 else "├─"
+            lines.append(f"     {branch} {mark} {person['name']} {house_name}  Child")
+    return lines
+
+
+def _family_scroll_start(lines, selected_index, window):
+    """Keep the selected person's first line inside the visible window."""
+    if len(lines) <= window:
+        return 0
+    # Adults take several lines; children are one line each. Start near the top
+    # unless the selection would fall below the window.
+    selected_line = 0
+    seen = -1
+    for i, line in enumerate(lines):
+        if line.startswith(">"):
+            seen += 1
+            selected_line = i
+            break
+        if "├─ >" in line or "└─ >" in line:
+            selected_line = i
+            break
+    start = 0
+    if selected_line >= window:
+        start = selected_line - window + 1
+    return max(0, min(start, max(0, len(lines) - window)))
 
 
 def family_tree_people(game):

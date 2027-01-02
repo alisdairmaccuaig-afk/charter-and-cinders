@@ -3,6 +3,8 @@
 import os
 import random
 
+import pytest
+
 from charter_and_cinders.audio import (
     SLICE_HITS,
     SLICE_SFX,
@@ -567,6 +569,108 @@ def test_save_missing_family_house_or_hints_is_renamed_and_ignored(tmp_path):
         bak.unlink()
 
 
+def _rich_slice_save():
+    """A save that includes family, children, court, resources and a waiting heir."""
+    game = _house(46)
+    game.court_candidates_ready()
+    game.player["married"] = True
+    game.player["spouse"] = "Cait"
+    game.player["spouse_trait"] = "Hardy"
+    game.player["has_child"] = True
+    game.player["child_name"] = "Duncan"
+    game.player["child_gender"] = "male"
+    game.children = [{"name": "Duncan", "gender": "male", "alive": True}]
+    game.player["inventory"]["wood"] = 2
+    game.player["sold"]["wood"] = 1
+    game._die("wolf")
+    return game.to_dict()
+
+
+def _nested_delete_paths(data):
+    """Every nested dict key, using the first record of each list."""
+    paths = []
+
+    def walk(value, path):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                child = path + (key,)
+                if path:
+                    paths.append(child)
+                walk(item, child)
+        elif isinstance(value, list) and value:
+            if value and isinstance(value[0], list):
+                for y, row in enumerate(value):
+                    for x, cell in enumerate(row):
+                        if cell is not None:
+                            walk(cell, path + (y, x))
+                            return
+            else:
+                for i, item in enumerate(value):
+                    if item is not None:
+                        walk(item, path + (i,))
+                        return
+
+    walk(data, ())
+    return paths
+
+
+def _schema_requires(path):
+    """True when the save schema requires this nested key to be present."""
+    from charter_and_cinders.slice.save import save_schema
+
+    schema = save_schema()
+    for step in path:
+        if schema[0] == "maybe":
+            schema = schema[1]
+        if schema[0] == "opt":
+            schema = schema[1]
+        if schema[0] == "dict":
+            schema = schema[1].get(step)
+            if schema is None:
+                return False
+        elif schema[0] == "list":
+            schema = schema[1]
+        else:
+            return False
+    if schema and schema[0] == "maybe":
+        return False
+    return True
+
+
+NESTED_SAVE_PATHS = [path for path in _nested_delete_paths(_rich_slice_save()) if _schema_requires(path)]
+
+
+def _delete_path(data, path):
+    cursor = data
+    for step in path[:-1]:
+        cursor = cursor[step]
+    del cursor[path[-1]]
+
+
+@pytest.mark.parametrize("path", NESTED_SAVE_PATHS, ids=lambda path: ".".join(str(p) for p in path))
+def test_missing_nested_save_key_is_renamed_and_ignored(tmp_path, path):
+    data = _rich_slice_save()
+    _delete_path(data, path)
+    save_path = tmp_path / "slice_autosave.json"
+    save_game(data, save_path)
+    assert load_game(save_path) is None
+    assert not save_path.exists()
+    assert (tmp_path / "slice_autosave.json.bak").is_file()
+
+
+def test_pr10_save_without_seed_fields_still_loads(tmp_path):
+    game = _house(47)
+    data = game.to_dict()
+    data.pop("house_seed", None)
+    data.pop("houses_started", None)
+    data["player"].pop("child_gender", None)
+    path = tmp_path / "slice_autosave.json"
+    save_game(data, path)
+    loaded = load_game(path)
+    assert loaded is not None
+    assert loaded["player"]["name"] == game.player["name"]
+
+
 def test_complete_slice_save_still_loads(tmp_path):
     game = _house(45)
     path = tmp_path / "slice_autosave.json"
@@ -747,6 +851,34 @@ def test_obituary_memory_line_says_the_deceased_married_their_spouse():
     assert "Sorcha married Torquil" in text
     assert "Kirsty remembers marrying" not in text
     assert "Kirsty married" not in text
+
+
+def test_family_tree_indents_siblings_and_notes_hidden_people():
+    from charter_and_cinders.slice.viewer import family_tree_lines, family_tree_people
+
+    game = _house(55)
+    game.player["married"] = True
+    game.player["spouse"] = "Torquil"
+    game.children = [
+        {"name": "Kirsty", "gender": "female", "alive": True},
+        {"name": "Bram", "gender": "male", "alive": True},
+    ]
+    people = family_tree_people(game)
+    lines = family_tree_lines(people, game.house_name, 0)
+    child_lines = [line for line in lines if "Kirsty" in line or "Bram" in line]
+    assert child_lines
+    assert all(line.startswith("     ├─") or line.startswith("     └─") for line in child_lines)
+    assert not any(line.strip() == "v" for line in child_lines)
+
+    game.family = [
+        {"name": f"Elder{i}", "generation": i + 1, "age": 40, "born_age": 16, "trait": "Hardy",
+         "spouse": None, "cause": "old age", "alive": False}
+        for i in range(8)
+    ]
+    people = family_tree_people(game)
+    lines = family_tree_lines(people, game.house_name, 0)
+    assert len(lines) > 20
+    assert len(people) > 6
 
 
 def test_family_tree_shows_living_children_as_soon_as_they_are_born():

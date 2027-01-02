@@ -229,6 +229,7 @@ class SliceGame:
             "child_due_season": None,
             "has_child": False,
             "child_name": None,
+            "child_gender": None,
             "deeds": [],
             "sold": {key: 0 for key in self.cfg["resources"]},
             "alive": True,
