@@ -135,20 +135,47 @@ def test_local_resources_are_clustered_and_match_the_glyph_count():
     assert len(ores) == 313 // 2
     assert all(node["charges"] == 9 for node in stones + ores)
     assert count == len(stones) + len(ores)
-    isolated = 0
+    from charter_and_cinders.slice.mapgen import BLOB_DIRS, _blob_shape_ok
+
+    seen = set()
+    sizes = []
     for y in range(local["height"]):
         for x in range(local["width"]):
-            if not local["resources"][y][x]:
+            if (x, y) in seen or not local["resources"][y][x]:
                 continue
-            near = False
-            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                nx, ny = x + dx, y + dy
-                if 0 <= nx < local["width"] and 0 <= ny < local["height"] and local["resources"][ny][nx]:
-                    near = True
-            if not near:
-                isolated += 1
-    # Blobs keep one empty tile between groups, and most nodes sit in a group.
-    assert isolated < count // 5
+            kind = local["resources"][y][x]["kind"]
+            stack = [(x, y)]
+            seen.add((x, y))
+            blob = []
+            while stack:
+                cx, cy = stack.pop()
+                blob.append((cx, cy))
+                for dx, dy in BLOB_DIRS:
+                    nx, ny = cx + dx, cy + dy
+                    if (nx, ny) in seen:
+                        continue
+                    if not (0 <= nx < local["width"] and 0 <= ny < local["height"]):
+                        continue
+                    node = local["resources"][ny][nx]
+                    if node and node["kind"] == kind:
+                        seen.add((nx, ny))
+                        stack.append((nx, ny))
+            sizes.append(len(blob))
+            assert _blob_shape_ok(blob)
+            # One grass tile between groups, including diagonals.
+            for bx, by in blob:
+                for dx, dy in BLOB_DIRS:
+                    nx, ny = bx + dx, by + dy
+                    if (nx, ny) in blob:
+                        continue
+                    if 0 <= nx < local["width"] and 0 <= ny < local["height"]:
+                        assert local["resources"][ny][nx] is None
+    # Sizes are mixed: an odd single or pair is fine, and most groups are 3 to 5.
+    assert min(sizes) <= 2
+    assert max(sizes) >= 4
+    assert len(set(sizes)) >= 3
+    middling = sum(1 for size in sizes if 3 <= size <= 5)
+    assert middling > len(sizes) // 2
     again = SliceViewer(seed=42)
     again.house_name = "Ashford"
     again.start_new()
@@ -301,3 +328,104 @@ def test_package_includes_the_tile_sheet():
     folder = root / "src" / "charter_and_cinders" / "assets" / "tiles"
     assert (folder / "tileset_20.png").is_file()
     assert (folder / "tileset_20.json").is_file()
+
+
+def _write_tileset(tmp_path, mutate):
+    """Copy the sheet and a changed JSON into a temporary folder."""
+    from charter_and_cinders.tiles import tiles_dir
+
+    src = tiles_dir()
+    folder = tmp_path / "tiles"
+    folder.mkdir()
+    (folder / "tileset_20.png").write_bytes(src.joinpath("tileset_20.png").read_bytes())
+    data = json.loads(src.joinpath("tileset_20.json").read_text(encoding="utf-8"))
+    mutate(data)
+    (folder / "tileset_20.json").write_text(json.dumps(data), encoding="utf-8")
+    return folder
+
+
+def _stone_cell_on_screen(viewer):
+    from charter_and_cinders.settlement_ui import (
+        MAP_HEIGHT,
+        MAP_LEFT,
+        MAP_TOP,
+        MAP_WIDTH,
+    )
+    from charter_and_cinders.slice.viewer import _camera
+
+    game = viewer.game
+    local = game.local_map
+    cam_x, cam_y = _camera(game.player["x"], game.player["y"], local["width"], local["height"])
+    for y in range(local["height"]):
+        for x in range(local["width"]):
+            node = local["resources"][y][x]
+            if not node or node["kind"] != "stone":
+                continue
+            sx = MAP_LEFT + x - cam_x
+            sy = MAP_TOP + y - cam_y
+            if MAP_LEFT <= sx < MAP_LEFT + MAP_WIDTH and MAP_TOP <= sy < MAP_TOP + MAP_HEIGHT:
+                return sx, sy
+    raise AssertionError("no stone node is on screen")
+
+
+def test_missing_resource_tile_falls_back_to_the_glyph(tmp_path, monkeypatch):
+    def drop_stone(data):
+        del data["tiles"]["resource.stone"]
+
+    folder = _write_tileset(tmp_path, drop_stone)
+    monkeypatch.setattr("charter_and_cinders.tiles.tiles_dir", lambda: folder)
+    reset_tiles()
+    assert load_tiles()
+    assert not has_tile("resource.stone")
+    assert has_tile("terrain.hills.1")
+
+    viewer = SliceViewer(seed=42)
+    viewer.house_name = "Ashford"
+    viewer.start_new()
+    viewer.use_tiles = True
+    console = tcod.console.Console(WINDOW_COLUMNS, WINDOW_ROWS)
+    viewer.draw(console)
+    sx, sy = _stone_cell_on_screen(viewer)
+    assert chr(int(console.ch[sy, sx])) == "■"
+    assert tuple(int(v) for v in console.bg[sy, sx]) == (24, 20, 18)
+
+
+def test_bad_tile_metadata_falls_back_without_crashing(tmp_path, monkeypatch):
+    def spoil(data):
+        data["tiles"]["resource.stone"] = "not a tile"
+        data["tiles"]["resource.ore"] = {"col": 99, "row": 99, "w": 1, "h": 1}
+        data["tiles"]["creature.player"] = {"col": "nope", "row": 0}
+
+    folder = _write_tileset(tmp_path, spoil)
+    monkeypatch.setattr("charter_and_cinders.tiles.tiles_dir", lambda: folder)
+    reset_tiles()
+    assert load_tiles()
+    assert tiles_ready()
+    assert not has_tile("resource.stone")
+    assert not has_tile("resource.ore")
+    assert not has_tile("player")
+    assert tile_rgba("resource.stone") is None
+    assert has_tile("terrain.hills.1")
+
+    viewer = SliceViewer(seed=42)
+    viewer.house_name = "Ashford"
+    viewer.start_new()
+    viewer.use_tiles = True
+    console = tcod.console.Console(WINDOW_COLUMNS, WINDOW_ROWS)
+    viewer.draw(console)
+    from charter_and_cinders.viewer import load_tileset
+
+    pixels = viewer.render_pixels(console, load_tileset())
+    assert pixels is not None
+    sx, sy = _stone_cell_on_screen(viewer)
+    assert chr(int(console.ch[sy, sx])) == "■"
+    assert tuple(int(v) for v in console.bg[sy, sx]) == (24, 20, 18)
+    # The player tile was invalid, so the old @ stays on the home cell.
+    from charter_and_cinders.settlement_ui import MAP_LEFT, MAP_TOP
+    from charter_and_cinders.slice.viewer import _camera
+
+    game = viewer.game
+    cam_x, cam_y = _camera(game.player["x"], game.player["y"], game.local_map["width"], game.local_map["height"])
+    px = MAP_LEFT + game.player["x"] - cam_x
+    py = MAP_TOP + game.player["y"] - cam_y
+    assert chr(int(console.ch[py, px])) == "@"

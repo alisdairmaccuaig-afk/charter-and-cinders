@@ -33,6 +33,8 @@ _TILES = None
 _LOAD_ERROR = None
 _CACHE = {}
 _ASKED_MISSING = set()
+# Static local-map tiles: terrain, buildings and resources for one viewport.
+_STATIC_LOCAL = {"key": None, "layer": None, "painted": None}
 
 
 def tiles_dir():
@@ -48,6 +50,27 @@ def reset_tiles():
     _LOAD_ERROR = None
     _CACHE = {}
     _ASKED_MISSING = set()
+    _STATIC_LOCAL["key"] = None
+    _STATIC_LOCAL["layer"] = None
+    _STATIC_LOCAL["painted"] = None
+
+
+def _valid_tile_entry(entry, sheet_w, sheet_h):
+    """True when one JSON tile can be cut from the sheet."""
+    if not isinstance(entry, dict):
+        return False
+    try:
+        col = int(entry["col"])
+        row = int(entry["row"])
+        width = int(entry.get("w", 1))
+        height = int(entry.get("h", 1))
+    except (KeyError, TypeError, ValueError):
+        return False
+    if col < 0 or row < 0 or width < 1 or height < 1:
+        return False
+    if (col + width) * TILE_SIZE > sheet_w or (row + height) * TILE_SIZE > sheet_h:
+        return False
+    return True
 
 
 def load_tiles(sheet_path=None, json_path=None):
@@ -71,10 +94,19 @@ def load_tiles(sheet_path=None, json_path=None):
             raise ValueError(f"tile_size is {tile_size}, expected {TILE_SIZE}")
         image = Image.open(png).convert("RGBA")
         sheet = np.array(image, dtype=np.uint8)
+        sheet_h, sheet_w = sheet.shape[:2]
+        # Keep the sheet even if a few names are bad. Those names fall back to text.
+        clean = {}
+        for name, entry in tiles.items():
+            if _valid_tile_entry(entry, sheet_w, sheet_h):
+                clean[name] = entry
+        if not clean:
+            raise ValueError("tileset JSON has no usable tiles")
         _SHEET = sheet
-        _TILES = tiles
+        _TILES = clean
         _LOAD_ERROR = None
         _CACHE.clear()
+        _STATIC_LOCAL["key"] = None
         return True
     except Exception as exc:
         _SHEET = None
@@ -180,15 +212,23 @@ def tile_rgba(name):
     cached = _CACHE.get(resolved)
     if cached is not None:
         return cached
-    col = int(info["col"])
-    row = int(info["row"])
-    width = int(info.get("w", 1))
-    height = int(info.get("h", 1))
+    try:
+        col = int(info["col"])
+        row = int(info["row"])
+        width = int(info.get("w", 1))
+        height = int(info.get("h", 1))
+    except (KeyError, TypeError, ValueError):
+        return None
     x0 = col * TILE_SIZE
     y0 = row * TILE_SIZE
     x1 = (col + width) * TILE_SIZE
     y1 = (row + height) * TILE_SIZE
+    sheet_h, sheet_w = _SHEET.shape[:2]
+    if x0 < 0 or y0 < 0 or x1 > sheet_w or y1 > sheet_h or x1 <= x0 or y1 <= y0:
+        return None
     cut = np.array(_SHEET[y0:y1, x0:x1], dtype=np.uint8, copy=True)
+    if cut.size == 0:
+        return None
     _CACHE[resolved] = cut
     return cut
 
@@ -522,16 +562,36 @@ def using_tiles():
     return tiles_chosen() and tiles_ready()
 
 
-def paint_local_tiles(pixels, game, cam_x, cam_y, map_left, map_top, map_width, map_height):
-    """Draw the slice local map tiles into an RGBA picture.
+def _resource_signature(local):
+    """Cells that still have a resource. A depleted node changes this."""
+    found = []
+    for y, row in enumerate(local["resources"]):
+        for x, node in enumerate(row):
+            if node is not None:
+                found.append((x, y, node["kind"]))
+    return tuple(found)
 
-    Returns the set of map cells that used a tile. Cells whose name is
-    missing are left alone so the text glyph can stay.
-    """
+
+def _static_local_key(game, cam_x, cam_y, map_width, map_height):
     local = game.local_map
     seed = getattr(game, "house_seed", 0) or 0
-    origin_x = map_left * TILE_SIZE
-    origin_y = map_top * TILE_SIZE
+    building = building_tile_name(game.settlement)
+    return (
+        id(local),
+        cam_x,
+        cam_y,
+        map_width,
+        map_height,
+        seed,
+        building,
+        _resource_signature(local),
+    )
+
+
+def _paint_local_static(layer, game, cam_x, cam_y, map_width, map_height):
+    """Draw terrain, the home building and resource sprites into a map layer."""
+    local = game.local_map
+    seed = getattr(game, "house_seed", 0) or 0
     painted = set()
 
     def screen_cell(x, y):
@@ -540,7 +600,6 @@ def paint_local_tiles(pixels, game, cam_x, cam_y, map_left, map_top, map_width, 
     def on_view(sx, sy):
         return 0 <= sx < map_width and 0 <= sy < map_height
 
-    # Ground first.
     for row in range(map_height):
         for col in range(map_width):
             x = cam_x + col
@@ -548,26 +607,22 @@ def paint_local_tiles(pixels, game, cam_x, cam_y, map_left, map_top, map_width, 
             if not (0 <= x < local["width"] and 0 <= y < local["height"]):
                 continue
             name = local_ground_name(local, x, y, seed)
-            if draw_dark_ground(pixels, name, col, row, origin_x, origin_y):
+            if draw_dark_ground(layer, name, col, row):
                 painted.add((col, row))
 
-    # Settlement buildings, drawn from the top-left cell.
     home_x = local["home_x"]
     home_y = local["home_y"]
     building = building_tile_name(game.settlement)
     left, top = building_origin(home_x, home_y, building)
     sx, sy = screen_cell(left, top)
     if has_tile(building):
-        draw_tile(pixels, building, sx, sy, origin_x, origin_y)
+        draw_tile(layer, building, sx, sy)
         info = tile_info(building) or {"w": 1, "h": 1}
         for dy in range(int(info.get("h", 1))):
             for dx in range(int(info.get("w", 1))):
                 cell = (sx + dx, sy + dy)
                 if on_view(*cell):
                     painted.add(cell)
-    elif on_view(*screen_cell(home_x, home_y)):
-        # Keep the old settlement glyph if the building art is missing.
-        pass
 
     for y in range(local["height"]):
         for x in range(local["width"]):
@@ -579,9 +634,41 @@ def paint_local_tiles(pixels, game, cam_x, cam_y, map_left, map_top, map_width, 
                 continue
             name = f"resource.{node['kind']}"
             if has_tile(name):
-                draw_drop_shadow(pixels, name, sx, sy, origin_x, origin_y)
-                draw_tile(pixels, name, sx, sy, origin_x, origin_y)
+                draw_drop_shadow(layer, name, sx, sy)
+                draw_tile(layer, name, sx, sy)
                 painted.add((sx, sy))
+    return painted
+
+
+def paint_local_tiles(pixels, game, cam_x, cam_y, map_left, map_top, map_width, map_height):
+    """Draw the slice local map tiles into an RGBA picture.
+
+    Terrain, buildings and resources are cached for this map and viewport.
+    Enemies, rings, shadows and the player are drawn again every frame.
+    The cache is rebuilt when the camera moves or a resource is used up.
+    """
+    local = game.local_map
+    origin_x = map_left * TILE_SIZE
+    origin_y = map_top * TILE_SIZE
+    key = _static_local_key(game, cam_x, cam_y, map_width, map_height)
+    dest = pixels[origin_y:origin_y + map_height * TILE_SIZE, origin_x:origin_x + map_width * TILE_SIZE]
+    if _STATIC_LOCAL["key"] != key or _STATIC_LOCAL["layer"] is None:
+        # Start from the console picture so cells with no tile keep their text.
+        layer = np.array(dest, copy=True)
+        painted = _paint_local_static(layer, game, cam_x, cam_y, map_width, map_height)
+        _STATIC_LOCAL["key"] = key
+        _STATIC_LOCAL["layer"] = layer
+        _STATIC_LOCAL["painted"] = painted
+    layer = _STATIC_LOCAL["layer"]
+    painted = set(_STATIC_LOCAL["painted"])
+    if dest.shape == layer.shape:
+        dest[:, :, :] = layer
+
+    def screen_cell(x, y):
+        return x - cam_x, y - cam_y
+
+    def on_view(sx, sy):
+        return 0 <= sx < map_width and 0 <= sy < map_height
 
     for enemy in local["enemies"]:
         if enemy["hp"] <= 0:

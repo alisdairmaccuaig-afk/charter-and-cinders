@@ -620,12 +620,18 @@ class SliceViewer:
                     bg = (28, 70, 130)
                 node = local["resources"][y][x]
                 hide_glyph = False
+                resource_tiled = (
+                    node is not None and tiles and has_tile(f"resource.{node['kind']}")
+                )
                 if tiles:
                     ground = local_ground_name(local, x, y, seed)
                     hide_glyph = has_tile(ground) or (x, y) in building_cells
-                    if node is not None and has_tile(f"resource.{node['kind']}"):
+                    if resource_tiled:
                         hide_glyph = True
-                if node is not None and not (tiles and has_tile(f"resource.{node['kind']}")):
+                    elif node is not None:
+                        # The ground tile is there, but this resource has no sprite.
+                        hide_glyph = False
+                if node is not None and not resource_tiled:
                     info = cfg["resources"][node["kind"]]
                     glyph = info["glyph"]
                     fg = tuple(info["colour"])

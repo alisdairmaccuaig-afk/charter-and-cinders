@@ -218,12 +218,78 @@ def _thin_stone_and_ore(resources, keep_percent, rng):
             resources[y][x] = None
 
 
-def _cluster_resources(resources, terrain, home_x, home_y, clear, rng):
-    """Regroup resource nodes into small blobs, keeping the same count.
+# Eight directions, so a blob can grow on the diagonals as well as the sides.
+BLOB_DIRS = (
+    (1, 0), (-1, 0), (0, 1), (0, -1),
+    (1, 1), (1, -1), (-1, 1), (-1, -1),
+)
 
-    Each blob starts on a seed tile, then grows by 2 to 4 neighbours chosen
-    at random from the four directions. Groups keep one empty tile between
-    them, so the nodes read as patches rather than rows.
+
+def _blob_touches(cell, blob):
+    """How many blob cells sit next to this cell, counting diagonals."""
+    x, y = cell
+    count = 0
+    for dx, dy in BLOB_DIRS:
+        if (x + dx, y + dy) in blob:
+            count += 1
+    return count
+
+
+def _blob_shape_ok(cells):
+    """False for a long thin blob, or a bare line of 3 or more cells."""
+    if len(cells) <= 2:
+        return True
+    xs = [cell[0] for cell in cells]
+    ys = [cell[1] for cell in cells]
+    width = max(xs) - min(xs) + 1
+    height = max(ys) - min(ys) + 1
+    if max(width, height) > 2 * min(width, height):
+        return False
+    blob = set(cells)
+    # A straight run of 3+ is bad when a cell in it has no neighbour beside the line.
+    for dx, dy in ((1, 0), (0, 1), (1, 1), (1, -1)):
+        side = ((-dy, dx), (dy, -dx))
+        for x, y in blob:
+            if (x - dx, y - dy) in blob:
+                continue
+            run = []
+            cx, cy = x, y
+            while (cx, cy) in blob:
+                run.append((cx, cy))
+                cx += dx
+                cy += dy
+            if len(run) < 3:
+                continue
+            # Reject the run when any of its cells has no neighbour beside the line.
+            for rx, ry in run:
+                if not any((rx + sx, ry + sy) in blob for sx, sy in side):
+                    return False
+    return True
+
+
+def _pick_blob_size(remaining, rng):
+    """Most groups are 3 to 5 tiles. Now and then a single rock or a pair."""
+    roll = rng.randrange(100)
+    if roll < 8:
+        want = 1
+    elif roll < 18:
+        want = 2
+    elif roll < 46:
+        want = 3
+    elif roll < 76:
+        want = 4
+    else:
+        want = 5
+    return min(remaining, want)
+
+
+def _cluster_resources(resources, terrain, home_x, home_y, clear, rng):
+    """Regroup resource nodes into compact blobs, keeping the same count.
+
+    Each blob grows with 8-way neighbours. A candidate that already touches
+    two blob cells is three times as likely, so the group stays bunched.
+    A blob that comes out as a long line is cleared and grown again.
+    Groups keep one empty tile between them.
     """
     height = len(resources)
     width = len(resources[0]) if height else 0
@@ -248,37 +314,61 @@ def _cluster_resources(resources, terrain, home_x, home_y, clear, rng):
         return terrain[y][x] not in BLOCKED
 
     def touches_other_group(x, y, blob):
-        for dy in (-1, 0, 1):
-            for dx in (-1, 0, 1):
-                if dx == 0 and dy == 0:
-                    continue
-                nx, ny = x + dx, y + dy
-                if (nx, ny) in blob:
-                    continue
-                if 0 <= nx < width and 0 <= ny < height and resources[ny][nx] is not None:
-                    return True
+        for dx, dy in BLOB_DIRS:
+            nx, ny = x + dx, y + dy
+            if (nx, ny) in blob:
+                continue
+            if 0 <= nx < width and 0 <= ny < height and resources[ny][nx] is not None:
+                return True
         return False
 
-    def place_blob(start, kind, want):
+    def clear_blob(blob):
+        for x, y in blob:
+            resources[y][x] = None
+
+    def grow_blob(start, kind, want):
         if not free(*start) or touches_other_group(*start, set()):
-            return 0
+            return []
         blob = [start]
+        blob_set = {start}
         resources[start[1]][start[0]] = {"kind": kind, "charges": charges_of.get(kind, 4)}
         while len(blob) < want:
             choices = []
             for cx, cy in blob:
-                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                for dx, dy in BLOB_DIRS:
                     nx, ny = cx + dx, cy + dy
-                    if (nx, ny) in blob or (nx, ny) in choices:
+                    if (nx, ny) in blob_set or (nx, ny) in choices:
                         continue
-                    if free(nx, ny) and not touches_other_group(nx, ny, set(blob)):
+                    if free(nx, ny) and not touches_other_group(nx, ny, blob_set):
                         choices.append((nx, ny))
             if not choices:
                 break
-            pick = choices[rng.randrange(len(choices))]
+            choices.sort()
+            weights = []
+            for cell in choices:
+                weights.append(3 if _blob_touches(cell, blob_set) >= 2 else 1)
+            pick = rng.choices(choices, weights=weights, k=1)[0]
             blob.append(pick)
+            blob_set.add(pick)
             resources[pick[1]][pick[0]] = {"kind": kind, "charges": charges_of.get(kind, 4)}
-        return len(blob)
+        return blob
+
+    def place_blob(start, kind, want):
+        # Try a few times. A line or a long box is thrown away and grown again.
+        for _attempt in range(8):
+            blob = grow_blob(start, kind, want)
+            if blob and len(blob) == want and _blob_shape_ok(blob):
+                return len(blob)
+            if blob:
+                clear_blob(blob)
+            if want <= 2:
+                break
+        # A single rock always fits when the seed tile is free.
+        if want > 1:
+            blob = grow_blob(start, kind, 1)
+            if blob:
+                return 1
+        return 0
 
     for kind, spots in by_kind.items():
         remaining = len(spots)
@@ -287,15 +377,13 @@ def _cluster_resources(resources, terrain, home_x, home_y, clear, rng):
         for start in seeds:
             if remaining <= 0:
                 break
-            extra = 2 + rng.randrange(3)  # 2, 3 or 4 extra neighbours
-            remaining -= place_blob(start, kind, min(remaining, 1 + extra))
+            remaining -= place_blob(start, kind, _pick_blob_size(remaining, rng))
         if remaining > 0:
             for y in range(height):
                 for x in range(width):
                     if remaining <= 0:
                         break
-                    extra = 2 + rng.randrange(3)
-                    remaining -= place_blob((x, y), kind, min(remaining, 1 + extra))
+                    remaining -= place_blob((x, y), kind, _pick_blob_size(remaining, rng))
     return resources
 
 
