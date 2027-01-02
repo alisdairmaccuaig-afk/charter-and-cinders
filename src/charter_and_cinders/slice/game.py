@@ -228,9 +228,11 @@ class SliceGame:
         if trait:
             self.add_log(f"Trait: {trait}.")
 
-    def _pick_name(self, gender):
-        names = self.story["first_names"][gender]
-        return self.rng.choice(names)
+    def _pick_name(self, gender, used=None):
+        names = list(self.story["first_names"][gender])
+        taken = set(used or [])
+        free = [name for name in names if name not in taken]
+        return self.rng.choice(free or names)
 
     def _random_trait(self):
         names = [trait["name"] for trait in self.story["traits"]]
@@ -371,7 +373,11 @@ class SliceGame:
             return
         # The child may be either sex; pick freely so names stay varied.
         gender = "female" if self.rng.randrange(2) else "male"
-        child = self._pick_name(gender)
+        used = {child["name"] for child in self.children}
+        used.add(self.player["name"])
+        if self.player.get("spouse"):
+            used.add(self.player["spouse"])
+        child = self._pick_name(gender, used)
         self.children.append({"name": child, "gender": gender, "alive": True})
         eldest = self._eldest_living_child()
         self.player["has_child"] = eldest is not None

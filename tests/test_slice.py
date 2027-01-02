@@ -353,6 +353,12 @@ def test_incomplete_player_save_is_renamed_and_ignored(tmp_path):
     assert not path.exists()
     assert (tmp_path / "slice_autosave.json.bak").is_file()
 
+    data = game.to_dict()
+    del data["player"]["age"]
+    save_game(data, path)
+    assert load_game(path) is None
+    assert (tmp_path / "slice_autosave.json.bak").is_file()
+
 
 def test_heir_coin_half_rounds_up():
     assert half_up_percent(1, 50) == 1
@@ -419,6 +425,30 @@ def test_wasd_and_arrows_move_without_vi_keys():
     assert _direction_for_key(keys.N, keys) is None
     assert _direction_for_key(keys.KP_7, keys) is None
     assert _direction_for_key(keys.KP_1, keys) is None
+
+
+def test_a_new_house_after_a_line_ends_uses_a_new_seed():
+    import tcod
+
+    from charter_and_cinders.slice.viewer import SliceViewer
+
+    viewer = SliceViewer(seed=42)
+    viewer.house_name = "Ashford"
+    viewer.start_new()
+    first = (viewer.game.player["name"], viewer.game.player["trait"], viewer.settlement.id)
+    viewer.game.line_ended = True
+    viewer.game.screen = "obituary"
+    viewer.handle_key(tcod.event.KeySym.RETURN, tcod.event.KeySym)
+    assert viewer.screen == "start"
+    assert viewer.house_seed() != 42
+    viewer.start_new()
+    second = (viewer.game.player["name"], viewer.game.player["trait"], viewer.settlement.id)
+    assert viewer.house_seed() == 43
+    replay = SliceViewer(seed=42)
+    replay.house_name = "Ashford"
+    replay.start_new()
+    assert (replay.game.player["name"], replay.game.player["trait"], replay.settlement.id) == first
+    assert second != first
 
 
 def test_h_opens_family_on_the_local_map():
@@ -493,6 +523,7 @@ def test_birth_chance_allows_several_children_and_the_eldest_is_heir():
         game._maybe_birth()
         game._maybe_birth()
         assert len(game.children) == 2
+        assert game.children[0]["name"] != game.children[1]["name"]
         eldest = game.children[0]["name"]
         assert game.player["child_name"] == eldest
         game.children[0]["alive"] = False

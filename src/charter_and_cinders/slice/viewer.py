@@ -51,6 +51,7 @@ class SliceViewer:
 
     def __init__(self, seed=42, settlement=None, world=None, settlements=None):
         self.seed = seed
+        self.house_serial = 0
         self.world = world if world is not None else World(seed)
         self.settlements = settlements if settlements is not None else place_settlements(self.world)
         self.settlement = pick_settlement(self.settlements, settlement, seed=self.seed)
@@ -74,9 +75,13 @@ class SliceViewer:
         surnames = slice_story_surnames()
         self.house_name = surnames[0] if surnames else ""
 
+    def house_seed(self):
+        """First house uses the launch seed. Later houses get a new seed."""
+        return self.seed + self.house_serial
+
     def start_new(self):
         name = self.house_name.strip() or self.settlement.name
-        self.game = new_game(self.world, self.settlement, name, seed=self.seed)
+        self.game = new_game(self.world, self.settlement, name, seed=self.house_seed())
         self.screen = "map"
         self._show_start_hints()
         self.message = self.game.log[-1]
@@ -330,6 +335,8 @@ class SliceViewer:
                 kept = self.game.house_name or self.house_name
                 self.screen = "start"
                 self.game = None
+                self.house_serial += 1
+                self.settlement = pick_settlement(self.settlements, seed=self.house_seed())
                 self.house_name = kept or (slice_story_surnames()[0] if slice_story_surnames() else "")
                 self.message = "Your line has ended. Name a new house."
                 audio.play_music("title")

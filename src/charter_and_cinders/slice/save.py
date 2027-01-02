@@ -45,11 +45,17 @@ def load_game(path=None):
         _quarantine_save(path)
         return None
     player = data.get("player")
-    player_needed = ("name", "alive", "x", "y", "hp", "hunger", "coin", "inventory")
+    player_needed = (
+        "name", "alive", "x", "y", "hp", "max_hp", "hunger", "coin", "inventory",
+        "age", "gathering", "fighting", "reputation", "trait", "food", "bandages",
+        "has_tool", "has_weapon", "spouse", "has_child",
+    )
     if not isinstance(player, dict) or any(key not in player for key in player_needed):
         _quarantine_save(path)
         return None
-    if not isinstance(data.get("local_map"), dict):
+    local_map = data.get("local_map")
+    map_needed = ("width", "height", "terrain", "river", "resources", "enemies", "home_x", "home_y")
+    if not isinstance(local_map, dict) or any(key not in local_map for key in map_needed):
         _quarantine_save(path)
         return None
     return data
