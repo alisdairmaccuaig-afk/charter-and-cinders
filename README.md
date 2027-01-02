@@ -269,7 +269,9 @@ Name your house, then:
 
 A life stays on the local map. There is no region or world browsing during a life.
 
-In the village: **S** sell, **D** food, **T** better tool, **W** weapon, **B** bandage, **R** rest, **C** court. Choosing **Buy** and pressing Enter opens the four shop items. If more than one candidate is available, choose with **1**, **2** or **3**. On the local map, **Esc** asks before quitting; the autosave is kept.
+In the village: **S** sell, **D** food, **T** better tool, **W** weapon, **B** bandage, **R** rest, **C** court, **N** talk. Choosing **Buy** and pressing Enter opens the four shop items. **C** opens a marriage confirmation scene: **Y** or **1** confirms, **Esc** or **B** goes back. If more than one candidate is available, choose with **1**, **2** or **3** first. **N** opens Talk: Reeve, Tavern keeper, Smith, and Spouse once you are married. Dialogue takes no game time, and talking never changes reputation. The tavern keeper gives at most one new rumour each in-game day. On the local map, **Esc** asks before quitting; the autosave is kept.
+
+During a full dialogue scene the world is hidden. **Enter** or **Space** continues a page, **1–4** choose a reply, **L** opens History, **A** toggles Auto, **X** skips pages already read, and **Esc** leaves. The first visit, an heir's first visit, and Court/Marry use a painted scene. Repeat visits and successful trades use a short bark over the map.
 
 Hunger is shown as a 20-segment meter. The internal scale stays 0 to 48. At 0 the panel shows **Starving** and HP falls each turn. Buy food, or you will starve. Rest is never blocked. Resting eats one food ration if you have one. If hunger is still 0, rest does not heal and that day's starvation damage still applies. Reputation comes from selling, from killing bandits and blighted boars, and from the first sale of each resource. Resting gives no reputation. Marriage needs coin and reputation. After the wedding, each season has a chance of a birth, and a house may have more than one child. Living siblings never share a first name. The eldest living child is the heir. When you die, the obituary lists what the heir receives: all items, half the coin, half the reputation, skills reset, and +1 in the parent's highest skill. With no child, the line ends. The next house then rolls a fresh seed, so `--slice --seed N` still starts the first house from N. A slice autosave that is not valid JSON, or that is missing a required field, is renamed to `.bak` and a new house starts.
 
@@ -376,7 +378,10 @@ The tier symbols and colours come from the Lead Artist and are stored in the pac
 | `data/simulation.json` | Food, growth, carrying capacity, trade and migration tunables. |
 | `data/slice.json` | Slice tunables, glyphs, prices, enemies and trait numbers. |
 | `data/slice_story.json` | Slice names, trait flavour, obituaries and death causes. |
-| `slice/` | Slice rules, map generation, save/load, bot, balance report and tcod screens. |
+| `data/slice_dialogue.json` | NPC lines for the dialogue scene. |
+| `data/slice_replies.json` | Player reply menus for the dialogue scene. |
+| `slice/` | Slice rules, map generation, save/load, bot, balance report, dialogue and tcod screens. |
+| `assets/images/dialogue/` | Painted backdrops and character close-ups for dialogue. |
 | `fonts/` | The bundled DejaVu Sans Mono font and its licence. |
 | `output-images/` | Where exported pictures go, including viewer screenshots. |
 

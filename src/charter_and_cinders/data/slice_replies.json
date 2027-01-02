@@ -1,0 +1,27 @@
+{
+  "_note": "Player reply labels for the slice dialogue (Rhona). Each label is max 83 chars after the '> 1. ' prefix. 'goto' names a line key in slice_dialogue.json for that NPC; 'action' is a game action the UI attaches; 'farewell' closes the scene. {cost} comes from data/slice.json. Max 4 replies per menu. 'low_rep|high_rep' means pick by reputation. 'court' opens the marriage confirm menu.",
+  "first_meet": {
+    "reeve":         [{"label": "Tell me about {settlement}.", "goto": "greeting"}, {"label": "I've hides and timber to sell.", "action": "open_trade"}, {"label": "I'll not keep you.", "farewell": true}],
+    "tavern_keeper": [{"label": "A bowl of whatever's hot.", "action": "buy_food"}, {"label": "What's the talk in the taproom?", "goto": "rumours"}, {"label": "Another time.", "farewell": true}],
+    "smith":         [{"label": "Show me what's on the rack.", "action": "open_trade"}, {"label": "What do you make of the guild?", "goto": "guild_opinion"}, {"label": "Mind your fire.", "farewell": true}],
+    "guild_agent":   [{"label": "What is the guild offering?", "goto": "offer"}, {"label": "The woods near your works are greying.", "goto": "blight_deflect"}, {"label": "Good day to you.", "farewell": true}],
+    "druid":         [{"label": "What oath do you mean?", "goto": "oath"}, {"label": "Why is the grove dying?", "goto": "blight"}, {"label": "I'll leave you to your trees.", "farewell": true}],
+    "spouse":        [{"label": "Walk with me a while.", "action": "court"}, {"label": "Good day.", "farewell": true}]
+  },
+  "talk_topics": {
+    "reeve":         [{"label": "How stands my name here?", "goto": "low_rep|high_rep"}, {"label": "Any trouble on the roads?", "goto": "greeting"}, {"label": "Let's trade.", "action": "open_trade"}, {"label": "Farewell.", "farewell": true}],
+    "tavern_keeper": [{"label": "Heard any rumours?", "goto": "rumours"}, {"label": "Something to eat.", "action": "buy_food"}, {"label": "Farewell.", "farewell": true}],
+    "smith":         [{"label": "How's the guild treating you?", "goto": "guild_opinion"}, {"label": "Let's see your wares.", "action": "open_trade"}, {"label": "Farewell.", "farewell": true}],
+    "guild_agent":   [{"label": "Remind me of your offer.", "goto": "offer"}, {"label": "About the blight...", "goto": "blight_deflect"}, {"label": "Farewell.", "farewell": true}],
+    "druid":         [{"label": "Tell me of the oath again.", "goto": "oath"}, {"label": "What's killing the groves?", "goto": "blight"}, {"label": "Farewell.", "farewell": true}],
+    "spouse":        [{"label": "How are you keeping?", "goto": "married_greeting"}, {"label": "Farewell.", "farewell": true}]
+  },
+  "marriage": {
+    "confirm":   [{"label": "Marry {name} - {cost} coin", "action": "marry"}, {"label": "Not now.", "farewell": true}],
+    "no_coin":   [{"label": "Close", "farewell": true}],
+    "low_rep":   [{"label": "Close", "farewell": true}]
+  },
+  "heir": {
+    "spouse":    [{"label": "I'll not let the house fall.", "goto": "close"}, {"label": "Tell me what must be done.", "goto": "close"}]
+  }
+}

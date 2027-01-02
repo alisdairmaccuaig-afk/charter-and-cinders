@@ -19238,7 +19238,8 @@
     },
     "alive": true,
     "cause": null,
-    "parent": null
+    "parent": null,
+    "spouse_gender": "female"
   },
   "screen": "map",
   "log": [
@@ -19370,5 +19371,15 @@
     }
   ],
   "house_seed": 42,
-  "houses_started": 1
+  "houses_started": 1,
+  "parent_spouse": null,
+  "met_npcs": [],
+  "heir_greeting_done": false,
+  "settlement_visited": false,
+  "pending_birth": null,
+  "rumour_day": null,
+  "rumour_index": null,
+  "heard_rumours": [],
+  "dialogue_history": [],
+  "seen_pages": []
 }

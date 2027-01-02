@@ -109,6 +109,17 @@ class SliceGame:
         self.combat_hits = 0
         # Births since the viewer last played the birth sting.
         self.births_this_action = 0
+        # Dialogue and house memory. Older saves omit these; from_dict fills defaults.
+        self.parent_spouse = None
+        self.met_npcs = []
+        self.heir_greeting_done = False
+        self.settlement_visited = False
+        self.pending_birth = None
+        self.rumour_day = None
+        self.rumour_index = None
+        self.heard_rumours = []
+        self.dialogue_history = []
+        self.seen_pages = []
 
     # -- lives --------------------------------------------------------------
 
@@ -123,9 +134,13 @@ class SliceGame:
     def start_heir(self):
         """Continue as the child waiting on the succession screen."""
         if self.pending_heir is None:
-            self.line_ended = True
-            self.screen = "obituary"
-            return
+            # A damaged save may omit pending_heir even though a child lives.
+            child = self._eldest_living_child()
+            if child is None:
+                self.line_ended = True
+                self.screen = "obituary"
+                return
+            self.pending_heir = self._rebuild_pending_heir(child)
         heir = self.pending_heir
         self.pending_heir = None
         self.generation = heir["generation"]
@@ -155,6 +170,12 @@ class SliceGame:
         self.rng = random.Random(self.house_seed)
         self.line_ended = False
         self.obituary = None
+        self.parent_spouse = None
+        self.dialogue_history = []
+        self.seen_pages = []
+        self.heard_rumours = []
+        self.rumour_day = None
+        self.rumour_index = None
         self.local_map = generate_local_map(self.world, self.settlement, self.rng)
         self.start_first_life()
 
@@ -225,6 +246,7 @@ class SliceGame:
             "has_weapon": weapon >= self.cfg["economy"]["better_weapon_damage"],
             "married": False,
             "spouse": None,
+            "spouse_gender": None,
             "spouse_trait": None,
             "child_due_season": None,
             "has_child": False,
@@ -249,6 +271,11 @@ class SliceGame:
         self.obituary = None
         self.line_ended = False
         self.seen_enemies = set()
+        # First meetings belong to this life. House history and rumours stay.
+        self.met_npcs = []
+        self.heir_greeting_done = False
+        self.settlement_visited = False
+        self.pending_birth = None
         if parent is None:
             self.add_log(f"{name} of House {self.house_name} begins a life at {self.settlement.name}.")
         if trait:
@@ -449,6 +476,8 @@ class SliceGame:
         self._note_deed(f"the birth of {child}")
         self.add_log(f"A child is born: {child}.")
         self.births_this_action += 1
+        # Queue the spouse's line for the next safe moment in the village.
+        self.pending_birth = {"name": child, "gender": gender}
 
     def _maybe_old_age(self):
         age = self.player["age"]
@@ -788,8 +817,13 @@ class SliceGame:
         self.player["coin"] -= cost
         self.player["married"] = True
         self.player["spouse"] = spouse
+        self.player["spouse_gender"] = chosen.get("gender")
         self.player["spouse_trait"] = chosen["trait"]
         self._note_deed(f"marrying {spouse}")
+        met = list(self.met_npcs or [])
+        if "spouse" not in met:
+            met.append("spouse")
+        self.met_npcs = met
         self.add_log(f"You marry {spouse}.")
         self.actions += 1
         self.pass_hours(self.cfg["time"]["marry_hours"])
@@ -963,6 +997,18 @@ class SliceGame:
         self.player["cause"] = cause
         self.house_coin = self.player["coin"]
         self.house_reputation = self.player["reputation"]
+        # Keep the surviving spouse so the heir can find them on the first visit.
+        if self.player.get("married") and self.player.get("spouse"):
+            gender = self.player.get("spouse_gender")
+            if gender not in ("male", "female"):
+                gender = "female" if self.player.get("gender") == "male" else "male"
+            self.parent_spouse = {
+                "name": self.player["spouse"],
+                "gender": gender,
+                "alive": True,
+            }
+        else:
+            self.parent_spouse = None
         items = self._carried_items()
         self._store_gear_from_player()
         heir_child = self._eldest_living_child()
@@ -1049,6 +1095,33 @@ class SliceGame:
             "bandages": self.player["bandages"],
             "has_tool": self.player["has_tool"],
             "has_weapon": self.player["has_weapon"],
+        }
+
+    def _rebuild_pending_heir(self, child):
+        """Fill a missing heir record from the eldest living child."""
+        inherit = half_up_percent(self.house_coin or self.player.get("coin", 0),
+                                  self.cfg["succession"]["inherit_coin_percent"])
+        inherit_rep = half_up_percent(self.house_reputation or self.player.get("reputation", 0),
+                                      self.cfg["succession"]["inherit_reputation_percent"])
+        items = {
+            "inventory": dict(self.player.get("inventory") or {}),
+            "food": self.player.get("food", 0),
+            "bandages": self.player.get("bandages", 0),
+            "has_tool": self.player.get("has_tool", False),
+            "has_weapon": self.player.get("has_weapon", False),
+        }
+        return {
+            "name": child["name"],
+            "generation": self.generation + 1,
+            "coin": inherit,
+            "reputation": inherit_rep,
+            "trait": self.player.get("trait") or self._random_trait(),
+            "parent_name": self.player.get("name"),
+            "gender": child.get("gender"),
+            "items": items,
+            "taught_skill": self._highest_skill(),
+            "parent_gathering": self.player.get("gathering", 1),
+            "parent_fighting": self.player.get("fighting", 1),
         }
 
     def _eldest_living_child(self):
@@ -1217,6 +1290,16 @@ class SliceGame:
             "children": self.children,
             "house_seed": self.house_seed,
             "houses_started": self.houses_started,
+            "parent_spouse": self.parent_spouse,
+            "met_npcs": list(self.met_npcs or []),
+            "heir_greeting_done": bool(self.heir_greeting_done),
+            "settlement_visited": bool(self.settlement_visited),
+            "pending_birth": self.pending_birth,
+            "rumour_day": self.rumour_day,
+            "rumour_index": self.rumour_index,
+            "heard_rumours": list(self.heard_rumours or []),
+            "dialogue_history": list(self.dialogue_history or []),
+            "seen_pages": list(self.seen_pages or []),
         }
 
     @classmethod
@@ -1260,6 +1343,18 @@ class SliceGame:
         game.houses_started = data.get("houses_started", 1)
         game.combat_hits = 0
         game.births_this_action = 0
+        game.parent_spouse = data.get("parent_spouse")
+        game.met_npcs = list(data.get("met_npcs") or [])
+        game.heir_greeting_done = bool(data.get("heir_greeting_done", False))
+        game.settlement_visited = bool(data.get("settlement_visited", False))
+        game.pending_birth = data.get("pending_birth")
+        game.rumour_day = data.get("rumour_day")
+        game.rumour_index = data.get("rumour_index")
+        game.heard_rumours = list(data.get("heard_rumours") or [])
+        game.dialogue_history = list(data.get("dialogue_history") or [])
+        game.seen_pages = list(data.get("seen_pages") or [])
+        if game.player is not None and "spouse_gender" not in game.player:
+            game.player["spouse_gender"] = None
         return game
 
 

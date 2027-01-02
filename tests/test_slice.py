@@ -620,22 +620,39 @@ def _schema_requires(path):
     from charter_and_cinders.slice.save import save_schema
 
     schema = save_schema()
+    field = schema
     for step in path:
-        if schema[0] == "maybe":
-            schema = schema[1]
-        if schema[0] == "opt":
-            schema = schema[1]
+        schema = _unwrap_schema(schema)
+        if schema is None:
+            return False
         if schema[0] == "dict":
-            schema = schema[1].get(step)
+            field = schema[1].get(step)
+            schema = field
             if schema is None:
                 return False
         elif schema[0] == "list":
             schema = schema[1]
+            field = schema
         else:
             return False
-    if schema and schema[0] == "maybe":
+    # A maybe wrapper means the key may be missing from older saves.
+    cursor = field
+    seen = 0
+    while cursor and cursor[0] == "opt" and seen < 12:
+        cursor = cursor[1]
+        seen += 1
+    if cursor and cursor[0] == "maybe":
         return False
     return True
+
+
+def _unwrap_schema(schema):
+    """Peel every maybe/opt wrapper so nested heir and obituary keys are tested."""
+    seen = 0
+    while schema and schema[0] in ("maybe", "opt") and seen < 12:
+        schema = schema[1]
+        seen += 1
+    return schema
 
 
 NESTED_SAVE_PATHS = [path for path in _nested_delete_paths(_rich_slice_save()) if _schema_requires(path)]
@@ -1038,6 +1055,10 @@ def test_sell_buy_marriage_and_birth_call_their_audio_hooks(tmp_path, monkeypatc
     viewer.handle_key(keys.C, keys)
     if viewer.court_open:
         viewer.handle_key(keys.RETURN, keys)
+    # C opens confirmation. Marriage happens only after Confirm.
+    assert game.player["married"] is False
+    viewer.dialogue_guard_until = 0
+    viewer.handle_key(keys.Y, keys)
     assert game.player["married"] is True
     assert ("marriage", 1.0) in played
 

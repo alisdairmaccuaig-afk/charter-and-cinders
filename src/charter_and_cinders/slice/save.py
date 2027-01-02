@@ -11,9 +11,22 @@ from pathlib import Path
 SAVE_NAME = "slice_autosave.json"
 LAST_LOAD_WARNING = None
 # PR #10 saves do not have these two fields. Later houses still load.
-OPTIONAL_TOP_LEVEL = ("house_seed", "houses_started")
-# PR #10 player records did not store child_gender.
-OPTIONAL_PLAYER = ("child_gender",)
+OPTIONAL_TOP_LEVEL = (
+    "house_seed",
+    "houses_started",
+    "parent_spouse",
+    "met_npcs",
+    "heir_greeting_done",
+    "settlement_visited",
+    "pending_birth",
+    "rumour_day",
+    "rumour_index",
+    "heard_rumours",
+    "dialogue_history",
+    "seen_pages",
+)
+# PR #10 player records did not store child_gender. Spouse gender arrived with dialogue.
+OPTIONAL_PLAYER = ("child_gender", "spouse_gender")
 _SCHEMA = None
 
 
@@ -79,17 +92,20 @@ def save_schema():
         for key in OPTIONAL_PLAYER:
             if key in player_fields and player_fields[key][0] != "maybe":
                 player_fields[key] = ("maybe", player_fields[key])
-        _allow_none(player_fields, ("parent", "spouse", "spouse_trait", "child_name",
-                                    "child_gender", "cause", "child_due_season"))
+        _allow_none(player_fields, ("parent", "spouse", "spouse_trait", "spouse_gender",
+                                    "child_name", "child_gender", "cause", "child_due_season"))
         family_schema = fields.get("family")
         if family_schema and family_schema[0] == "list" and family_schema[1] and family_schema[1][0] == "dict":
             _allow_none(family_schema[1][1], ("spouse", "trait", "cause", "deed"))
-        obituary = fields.get("obituary")
-        if obituary and obituary[0] == "opt" and obituary[1][0] == "dict":
+        schema = _flatten_schema(schema)
+        fields = schema[1]
+        obituary_dict = _dict_fields(fields.get("obituary"))
+        if obituary_dict:
             for key in ("heir_coin", "heir_reputation", "heir_items", "taught_skill"):
-                if key in obituary[1][1] and obituary[1][1][key][0] != "maybe":
-                    obituary[1][1][key] = ("maybe", obituary[1][1][key])
+                if key in obituary_dict and obituary_dict[key][0] != "maybe":
+                    obituary_dict[key] = ("maybe", obituary_dict[key])
         _fill_empty_list_types(schema)
+        _tighten_schema(schema)
         _SCHEMA = schema
     return _SCHEMA
 
@@ -173,9 +189,19 @@ def _fill_empty_list_types(schema):
     _set_list_item(fields, "seen_enemies", ("number",))
     player = fields["player"][1]
     _set_list_item(player, "deeds", ("str",))
-    obituary = fields.get("obituary")
-    if obituary and obituary[0] == "opt" and obituary[1][0] == "dict":
-        _set_list_item(obituary[1][1], "deeds", ("str",))
+    _set_list_item(fields, "met_npcs", ("str",))
+    _set_list_item(fields, "heard_rumours", ("int",))
+    _set_list_item(fields, "seen_pages", ("str",))
+    if fields.get("dialogue_history"):
+        inner = _unwrap(fields["dialogue_history"])
+        if inner and inner[0] == "list" and inner[1] is None:
+            fields["dialogue_history"] = _replace_unwrapped(
+                fields["dialogue_history"],
+                ("list", ("dict", {"speaker": ("str",), "text": ("str",)})),
+            )
+    obituary_dict = _dict_fields(fields.get("obituary"))
+    if obituary_dict:
+        _set_list_item(obituary_dict, "deeds", ("str",))
 
 
 def _set_list_item(fields, key, item_schema):
@@ -210,6 +236,10 @@ def _merge_schema(left, right):
         return right
     if right is None:
         return left
+    # Flatten stacked maybe/opt wrappers first. Older saves omit later
+    # keys, and stacking those wrappers used to collapse the field to 'any'.
+    left = _flatten_schema(left)
+    right = _flatten_schema(right)
     if left == right:
         return left
     if left[0] == "none":
@@ -220,6 +250,12 @@ def _merge_schema(left, right):
         return ("opt", _merge_schema(left[1], right))
     if right[0] == "opt":
         return ("opt", _merge_schema(left, right[1]))
+    if left[0] == "maybe":
+        if right[0] == "maybe":
+            return ("maybe", _merge_schema(left[1], right[1]))
+        return ("maybe", _merge_schema(left[1], right))
+    if right[0] == "maybe":
+        return ("maybe", _merge_schema(left, right[1]))
     if left[0] == "dict" and right[0] == "dict":
         keys = set(left[1]) | set(right[1])
         merged = {}
@@ -255,6 +291,10 @@ def _matches(value, schema):
         return isinstance(value, bool)
     if kind == "number":
         return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if kind == "int":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if kind == "gender":
+        return value in ("male", "female")
     if kind == "str":
         return isinstance(value, str)
     if kind == "dict":
@@ -306,6 +346,92 @@ def _map_grids_match_size(local_map):
             if not isinstance(row, list) or len(row) != width:
                 return False
     return True
+
+
+def _unwrap(schema):
+    """Peel maybe/opt wrappers until a real type remains."""
+    seen = 0
+    while schema and schema[0] in ("maybe", "opt") and seen < 12:
+        schema = schema[1]
+        seen += 1
+    return schema
+
+
+def _dict_fields(schema):
+    """Return the dict key map inside optional wrappers, or None."""
+    inner = _unwrap(schema)
+    if inner and inner[0] == "dict":
+        return inner[1]
+    return None
+
+
+def _flatten_schema(schema):
+    """Collapse stacked optional wrappers such as opt(opt(dict))."""
+    if schema is None:
+        return None
+    kind = schema[0]
+    if kind in ("maybe", "opt"):
+        inner = _flatten_schema(schema[1])
+        while inner and inner[0] == kind:
+            inner = inner[1]
+        return (kind, inner)
+    if kind == "dict":
+        return ("dict", {key: _flatten_schema(child) for key, child in schema[1].items()})
+    if kind == "list":
+        return ("list", _flatten_schema(schema[1]) if schema[1] is not None else None)
+    return schema
+
+
+def _replace_unwrapped(schema, replacement):
+    """Keep maybe/opt wrappers, but swap the inner type."""
+    if schema and schema[0] in ("maybe", "opt"):
+        return (schema[0], _replace_unwrapped(schema[1], replacement))
+    return replacement
+
+
+def _tighten_schema(schema):
+    """Reject wrong types that the merged samples had marked as 'any'."""
+    fields = schema[1]
+    if "house_seed" in fields:
+        fields["house_seed"] = ("maybe", ("opt", ("int",)))
+    if "houses_started" in fields:
+        fields["houses_started"] = ("maybe", ("int",))
+    player = _dict_fields(fields.get("player"))
+    if player is not None:
+        player["child_gender"] = ("maybe", ("opt", ("gender",)))
+        if "spouse_gender" in player or True:
+            player["spouse_gender"] = ("maybe", ("opt", ("gender",)))
+    if "rumour_day" in fields:
+        fields["rumour_day"] = ("maybe", ("opt", ("int",)))
+    if "rumour_index" in fields:
+        fields["rumour_index"] = ("maybe", ("opt", ("int",)))
+    # Dialogue fields arrived after PR #10. Older saves may omit them, but
+    # a present value must have the right type, list items and record shape.
+    fields["met_npcs"] = ("maybe", ("list", ("str",)))
+    fields["heard_rumours"] = ("maybe", ("list", ("int",)))
+    fields["seen_pages"] = ("maybe", ("list", ("str",)))
+    fields["dialogue_history"] = ("maybe", ("list", ("dict", {
+        "speaker": ("str",),
+        "text": ("str",),
+    })))
+    fields["heir_greeting_done"] = ("maybe", ("bool",))
+    fields["settlement_visited"] = ("maybe", ("bool",))
+    parent = fields.get("parent_spouse")
+    if parent is not None:
+        fields["parent_spouse"] = ("maybe", ("opt", ("dict", {
+            "name": ("str",),
+            "gender": ("gender",),
+            "alive": ("bool",),
+        })))
+    pending = fields.get("pending_birth")
+    if pending is not None:
+        fields["pending_birth"] = ("maybe", ("opt", ("dict", {
+            "name": ("str",),
+            "gender": ("gender",),
+        })))
+    obituary_dict = _dict_fields(fields.get("obituary"))
+    if obituary_dict:
+        obituary_dict["deeds"] = ("list", ("str",))
 
 
 def _quarantine_save(path):

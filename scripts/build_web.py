@@ -40,6 +40,7 @@ def assemble():
                 destination = ASSETS_DST / "images" / path.name
                 shutil.copy2(path, destination)
                 _shrink_title_image(destination)
+        _copy_dialogue_art(image_src / "dialogue", ASSETS_DST / "images" / "dialogue")
     # Drop any theme left from an earlier build so pygbag does not pack it.
     audio_dst = ASSETS_DST / "audio"
     if audio_dst.is_dir():
@@ -87,6 +88,19 @@ def build():
     _add_link_preview(WEB / "index.html")
     _add_link_preview(DIST / "index.html")
     print(f"Browser build written to {DIST}")
+
+
+def _copy_dialogue_art(source, destination):
+    """Copy dialogue paintings into the web folder, keeping the small JPEGs."""
+    if not source.is_dir():
+        return
+    for path in source.rglob("*"):
+        if not path.is_file() or path.name.startswith("."):
+            continue
+        relative = path.relative_to(source)
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, target)
 
 
 def _shrink_title_image(path):

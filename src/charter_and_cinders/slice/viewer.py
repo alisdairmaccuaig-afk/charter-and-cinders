@@ -33,6 +33,17 @@ from charter_and_cinders.settlement_ui import (
 from charter_and_cinders.settlements import place_settlements, settlement_at
 from charter_and_cinders.slice import save as slice_save
 from charter_and_cinders.slice.data import slice_config, slice_story, trait_by_name
+from charter_and_cinders.slice.dialogue import (
+    INPUT_GUARD_SECONDS,
+    DialogueController,
+    pick_line,
+    settlement_entry_scene,
+)
+from charter_and_cinders.slice.dialogue_ui import (
+    draw_bark,
+    draw_dialogue,
+    present_dialogue,
+)
 from charter_and_cinders.slice.game import (
     SliceGame,
     new_game,
@@ -56,6 +67,7 @@ from charter_and_cinders.tiles import (
 )
 from charter_and_cinders.viewer import (
     load_tileset,
+    mouse_cell,
     present_console,
     starting_window_size,
 )
@@ -80,8 +92,15 @@ class SliceViewer:
         self.family_index = 0
         self.court_open = False
         self.court_index = 0
+        self.talk_open = False
+        self.talk_index = 0
         self.buy_open = False
         self.buy_index = 0
+        self.dialogue = None
+        self.bark = None
+        self.bark_until = 0.0
+        self.dialogue_guard_until = 0.0
+        self._visit_dialogue_pending = False
         self.confirm_quit = False
         # First house uses --seed N. Each later house in this session rolls
         # a fresh seed so the founder, map and RNG are not a replay.
@@ -108,6 +127,7 @@ class SliceViewer:
         self.game = new_game(self.world, self.settlement, name, seed=house_seed)
         self.game.houses_started = self.houses_started
         self.screen = "map"
+        self.dialogue = DialogueController(self.game)
         self._show_start_hints()
         self.message = self.game.log[-1]
         self._autosave()
@@ -134,14 +154,23 @@ class SliceViewer:
             self.message = "The autosave was unreadable. Start a new house."
             return
         self.screen = self.game.screen
+        self.dialogue = DialogueController(self.game)
         self.message = "Loaded the saved house."
         if alive:
             audio.play_music("amb_local", fade_ms=0)
         elif self.game.screen == "obituary":
             audio.play_slice_sfx("death")
 
+    def dialogue_open(self):
+        return bool(self.dialogue and self.dialogue.active)
+
     def draw(self, console):
         console.clear()
+        if self.dialogue_open():
+            draw_dialogue(console, self.dialogue.snapshot())
+            if self.show_help:
+                self._draw_help(console)
+            return
         if self.screen == "start":
             self._draw_start(console)
         elif self.game is None:
@@ -156,6 +185,8 @@ class SliceViewer:
             self._draw_family(console)
         else:
             self._draw_map(console)
+        if self.bark and self.game and self.game.screen != "obituary":
+            draw_bark(console, self.bark)
         if self.show_help:
             self._draw_help(console)
         if self.confirm_quit:
@@ -169,6 +200,8 @@ class SliceViewer:
             return True
         if self.confirm_quit:
             return self._key_confirm_quit(key, keys)
+        if self.dialogue_open():
+            return self._key_dialogue(key, keys)
         if key == keys.F1:
             self.show_help = True
             return True
@@ -229,6 +262,8 @@ class SliceViewer:
         if direction:
             self._finish_succession_music()
             game.step(direction)
+            if game.screen == "settlement":
+                self._visit_dialogue_pending = True
             self._after_action()
             return True
         if key == keys.G:
@@ -256,8 +291,10 @@ class SliceViewer:
             self.screen = "family"
             return True
         if key in (keys.RETURN, keys.KP_ENTER, keys.SPACE):
-            game.open_settlement()
+            opened = game.open_settlement()
             self.screen = game.screen
+            if opened:
+                self._on_settlement_opened()
             return True
         if key == keys.B:
             game.use_bandage()
@@ -283,6 +320,8 @@ class SliceViewer:
         game = self.game
         if self.court_open:
             return self._key_court(key, keys)
+        if self.talk_open:
+            return self._key_talk(key, keys)
         if self.buy_open:
             return self._key_buy(key, keys)
         if key == keys.ESCAPE:
@@ -290,10 +329,10 @@ class SliceViewer:
             self.screen = "map"
             return True
         if key == keys.UP:
-            self.settlement_index = (self.settlement_index - 1) % 5
+            self.settlement_index = (self.settlement_index - 1) % 6
             return True
         if key == keys.DOWN:
-            self.settlement_index = (self.settlement_index + 1) % 5
+            self.settlement_index = (self.settlement_index + 1) % 6
             return True
         if key in (keys.RETURN, keys.KP_ENTER):
             self._activate_settlement_choice()
@@ -320,6 +359,9 @@ class SliceViewer:
         if key == keys.C:
             self._open_court()
             return True
+        if key == keys.N:
+            self._open_talk()
+            return True
         if key == keys.H:
             game.show_family()
             self.screen = "family"
@@ -343,6 +385,9 @@ class SliceViewer:
             game.rest()
         elif choice == 3:
             self._open_court()
+            return
+        elif choice == 4:
+            self._open_talk()
             return
         else:
             game.leave_settlement()
@@ -378,6 +423,316 @@ class SliceViewer:
             return
         self.game.maybe_show_hints()
 
+    def _ensure_dialogue(self):
+        if self.game is None:
+            return None
+        if self.dialogue is None or self.dialogue.game is not self.game:
+            self.dialogue = DialogueController(self.game)
+        return self.dialogue
+
+    def _on_settlement_opened(self):
+        """Open the right scene or bark when the player enters the village."""
+        self._visit_dialogue_pending = False
+        game = self.game
+        if game is None or not game.player or not game.player["alive"]:
+            return
+        if game.screen == "obituary":
+            return
+        dialogue = self._ensure_dialogue()
+        scene = settlement_entry_scene(game)
+        game.settlement_visited = True
+        if scene is None:
+            greeting = pick_line(game, "reeve", "greeting")
+            self.bark = dialogue.show_bark("reeve", greeting)
+            self.bark_until = time.monotonic() + self.bark["seconds"]
+            return
+        if scene["kind"] == "heir":
+            game.heir_greeting_done = True
+            dialogue.open_talk(scene["npc"], heir=True)
+        elif scene["kind"] == "birth":
+            dialogue.open_birth()
+        else:
+            dialogue.open_talk(scene["npc"], first=True)
+        self.dialogue_guard_until = time.monotonic() + INPUT_GUARD_SECONDS
+        self.bark = None
+
+    def _open_talk(self):
+        game = self.game
+        if game.player["married"]:
+            self.talk_open = True
+            self.talk_index = 0
+            return
+        self.talk_open = True
+        self.talk_index = 0
+
+    def _talk_choices(self):
+        choices = ["reeve", "tavern_keeper", "smith"]
+        if self.game.player.get("married"):
+            choices.append("spouse")
+        return choices
+
+    def _key_talk(self, key, keys):
+        choices = self._talk_choices()
+        if key == keys.ESCAPE:
+            self.talk_open = False
+            return True
+        if key == keys.UP:
+            self.talk_index = (self.talk_index - 1) % max(1, len(choices))
+            return True
+        if key == keys.DOWN:
+            self.talk_index = (self.talk_index + 1) % max(1, len(choices))
+            return True
+        number_keys = {
+            keys.N1: 0, keys.N2: 1, keys.N3: 2, keys.N4: 3,
+            keys.KP_1: 0, keys.KP_2: 1, keys.KP_3: 2, keys.KP_4: 3,
+        }
+        if key in number_keys and number_keys[key] < len(choices):
+            self.talk_index = number_keys[key]
+            self._start_talk(choices[self.talk_index])
+            return True
+        if key in (keys.RETURN, keys.KP_ENTER):
+            self._start_talk(choices[self.talk_index])
+            return True
+        return True
+
+    def _start_talk(self, npc):
+        self.talk_open = False
+        dialogue = self._ensure_dialogue()
+        hours = self.game.hours
+        reputation = self.game.player["reputation"]
+        met = npc in (self.game.met_npcs or [])
+        heir_line = self.game.generation > 1 and not met
+        dialogue.open_talk(npc, first=not met and not heir_line, heir=heir_line)
+        self.dialogue_guard_until = time.monotonic() + INPUT_GUARD_SECONDS
+        # Talking spends no time and never changes reputation.
+        self.game.hours = hours
+        self.game.player["reputation"] = reputation
+
+    def _open_marriage_confirm(self, candidate_index, came_from="settlement"):
+        dialogue = self._ensure_dialogue()
+        dialogue.open_marriage(candidate_index, came_from=came_from)
+        self.dialogue_guard_until = time.monotonic() + INPUT_GUARD_SECONDS
+
+    def _key_dialogue(self, key, keys, repeat=False):
+        dialogue = self.dialogue
+        if dialogue.history_open:
+            if key in (keys.L, keys.ESCAPE, keys.RETURN, keys.KP_ENTER):
+                dialogue.history_open = False
+            return True
+        if self.show_help:
+            if key in (keys.F1, keys.ESCAPE):
+                self.show_help = False
+            return True
+        if key == keys.F1:
+            self.show_help = True
+            dialogue.auto_paused = True
+            return True
+        if key == keys.L:
+            dialogue.history_open = True
+            dialogue.auto_paused = True
+            return True
+        if key == keys.A:
+            dialogue.toggle_auto()
+            return True
+        if repeat:
+            return True
+        if time.monotonic() < self.dialogue_guard_until and key not in (
+            keys.L, keys.A, keys.F1, keys.M,
+        ):
+            return True
+        if key == keys.X:
+            dialogue.skip_seen()
+            return True
+        if dialogue.kind == "marriage":
+            return self._key_marriage_dialogue(key, keys)
+        if key == keys.ESCAPE:
+            self._close_dialogue()
+            return True
+        if dialogue.on_reply_page():
+            if key in (keys.UP, keys.W):
+                dialogue.move_reply(-1)
+                dialogue.auto_paused = True
+                return True
+            if key in (keys.DOWN, keys.S):
+                dialogue.move_reply(1)
+                dialogue.auto_paused = True
+                return True
+            number_keys = {
+                keys.N1: 0, keys.N2: 1, keys.N3: 2, keys.N4: 3,
+                keys.KP_1: 0, keys.KP_2: 1, keys.KP_3: 2, keys.KP_4: 3,
+            }
+            if key in number_keys:
+                self._activate_reply(number_keys[key])
+                return True
+            if key in (keys.RETURN, keys.KP_ENTER):
+                self._activate_reply(dialogue.reply_index)
+                return True
+            # Space does not choose a reply.
+            return True
+        if key in (keys.RETURN, keys.KP_ENTER, keys.SPACE):
+            result = dialogue.advance()
+            dialogue.auto_paused = True
+            if result in ("closed", "married_home"):
+                self._after_dialogue_closed(result)
+            return True
+        return True
+
+    def _key_marriage_dialogue(self, key, keys):
+        dialogue = self.dialogue
+        facts = dialogue.snapshot().get("marriage") or {}
+        ready = bool(facts.get("ready"))
+        if key in (keys.ESCAPE, keys.B) or (key == keys.N2 and ready) or key == keys.KP_2:
+            self._cancel_marriage()
+            return True
+        if not ready and key in (keys.N1, keys.KP_1, keys.RETURN, keys.KP_ENTER, keys.ESCAPE, keys.B):
+            self._cancel_marriage()
+            return True
+        if ready and key in (keys.Y, keys.N1, keys.KP_1):
+            self._confirm_marriage()
+            return True
+        if key in (keys.UP, keys.W, keys.DOWN, keys.S):
+            dialogue.move_reply(1 if key in (keys.DOWN, keys.S) else -1)
+            return True
+        if key in (keys.RETURN, keys.KP_ENTER):
+            if dialogue.reply_index == 0 and ready:
+                self._confirm_marriage()
+            else:
+                self._cancel_marriage()
+            return True
+        return True
+
+    def _cancel_marriage(self):
+        came_from = self.dialogue.marriage_from if self.dialogue else "settlement"
+        if self.dialogue:
+            self.dialogue.close()
+        if came_from == "chooser":
+            self.court_open = True
+        elif came_from == "talk":
+            self._ensure_dialogue().open_talk("spouse", first=False)
+        self.screen = self.game.screen
+
+    def _confirm_marriage(self):
+        dialogue = self.dialogue
+        index = dialogue.candidate_index
+        if self.game.marry(index):
+            audio.play_slice_sfx("marriage")
+            self._after_action()
+            if self.game.player and not self.game.player["alive"]:
+                dialogue.close()
+                return
+            dialogue.open_accept()
+            self.dialogue_guard_until = time.monotonic() + INPUT_GUARD_SECONDS
+        else:
+            # Requirements changed: stay on the confirmation scene.
+            dialogue.open_marriage(index, came_from=dialogue.marriage_from)
+
+    def _activate_reply(self, index):
+        dialogue = self.dialogue
+        result = dialogue.choose(index)
+        self.dialogue_guard_until = time.monotonic() + INPUT_GUARD_SECONDS
+        if result == "court":
+            self._open_court_from_talk()
+            return
+        if result == "open_trade":
+            npc = dialogue.npc
+            dialogue.close()
+            if npc == "smith":
+                self.buy_open = True
+                self.buy_index = 0
+            else:
+                self.settlement_index = 0
+            return
+        if result == "buy_food":
+            dialogue.close()
+            self._buy("food")
+            text = pick_line(self.game, "tavern_keeper", "buy_food")
+            self.bark = dialogue.show_bark("tavern_keeper", text)
+            self.bark_until = time.monotonic() + self.bark["seconds"]
+            return
+        if result in ("closed", "married_home"):
+            self._after_dialogue_closed(result)
+            return
+        if result == "rumour":
+            self._autosave()
+
+    def _open_court_from_talk(self):
+        if self.dialogue:
+            self.dialogue.close()
+        self._open_court()
+
+    def _close_dialogue(self):
+        result = self.dialogue.close() if self.dialogue else "closed"
+        self._after_dialogue_closed(result)
+
+    def _after_dialogue_closed(self, result):
+        if result == "married_home":
+            self.game.leave_settlement()
+            self.screen = "map"
+        else:
+            self.screen = self.game.screen if self.game else self.screen
+        # A queued birth may follow a first meeting.
+        if (
+            self.game
+            and self.game.player
+            and self.game.player["alive"]
+            and self.game.screen == "settlement"
+            and self.game.pending_birth
+        ):
+            self._ensure_dialogue().open_birth()
+            self.dialogue_guard_until = time.monotonic() + INPUT_GUARD_SECONDS
+        self._autosave()
+
+    def _click_dialogue(self, event):
+        """Mouse click on a reply, or continue a linear page."""
+        cell = mouse_cell(event)
+        if cell is None or self.dialogue is None:
+            return
+        x, y = cell
+        dialogue = self.dialogue
+        if dialogue.history_open:
+            dialogue.history_open = False
+            return
+        if dialogue.kind == "marriage":
+            if dialogue.on_reply_page() and 43 <= y <= 50:
+                index = (y - 43) // 2
+                self._key_marriage_dialogue(
+                    tcod.event.KeySym.N1 if index == 0 else tcod.event.KeySym.N2,
+                    tcod.event.KeySym,
+                )
+            return
+        if dialogue.on_reply_page() and 43 <= y <= 50:
+            index = (y - 43) // 2
+            dialogue.reply_index = index
+            self._activate_reply(index)
+            return
+        if not dialogue.on_reply_page():
+            result = dialogue.advance()
+            if result in ("closed", "married_home"):
+                self._after_dialogue_closed(result)
+
+    def tick_dialogue(self, now=None):
+        """Advance Auto reading and expire a bark. Called from the event loop."""
+        now = time.monotonic() if now is None else now
+        if self.bark and now >= self.bark_until:
+            self.bark = None
+        dialogue = self.dialogue
+        if not dialogue or not dialogue.active or not dialogue.auto or dialogue.auto_paused:
+            return
+        if dialogue.history_open or dialogue.on_reply_page():
+            return
+        if dialogue.page_index >= len(dialogue.pages) - 1 and not dialogue.replies:
+            return
+        wait = 3.0
+        text = " ".join(dialogue.current_page())
+        from charter_and_cinders.slice.dialogue import reading_seconds
+        wait = reading_seconds(text, 3, 8)
+        started = getattr(self, "_auto_page_started", now)
+        if now - started >= wait:
+            result = dialogue.advance()
+            self._auto_page_started = now
+            if result in ("closed", "married_home"):
+                self._after_dialogue_closed(result)
+
     def _open_court(self):
         game = self.game
         if game.player["married"]:
@@ -385,8 +740,9 @@ class SliceViewer:
             self._after_action()
             return
         candidates = game.court_candidates_ready()
+        # Choosing a candidate only opens the confirmation scene.
         if len(candidates) <= 1:
-            self._marry(0)
+            self._open_marriage_confirm(0)
             return
         self.court_open = True
         self.court_index = 0
@@ -409,12 +765,12 @@ class SliceViewer:
         }
         if key in number_keys and number_keys[key] < len(candidates):
             self.court_index = number_keys[key]
-            self._marry(self.court_index)
             self.court_open = False
+            self._open_marriage_confirm(self.court_index, came_from="chooser")
             return True
         if key in (keys.RETURN, keys.KP_ENTER):
-            self._marry(self.court_index)
             self.court_open = False
+            self._open_marriage_confirm(self.court_index, came_from="chooser")
             return True
         return True
 
@@ -452,11 +808,21 @@ class SliceViewer:
         earned = self.game.sell_all()
         if earned:
             audio.play_slice_sfx("sell")
+            text = pick_line(self.game, "reeve", "sell")
+            dialogue = self._ensure_dialogue()
+            self.bark = dialogue.show_bark("reeve", text)
+            self.bark_until = time.monotonic() + self.bark["seconds"]
         self._after_action()
 
     def _buy(self, item):
         if self.game.buy(item):
             audio.play_slice_sfx("buy")
+            npc = "tavern_keeper" if item == "food" else "smith"
+            key = "buy_food" if item == "food" else "buy"
+            text = pick_line(self.game, npc, key)
+            dialogue = self._ensure_dialogue()
+            self.bark = dialogue.show_bark(npc, text)
+            self.bark_until = time.monotonic() + self.bark["seconds"]
         self._after_action()
 
     def _marry(self, candidate_index):
@@ -474,8 +840,13 @@ class SliceViewer:
             self.message = game.log[-1]
         self.screen = game.screen
         if game.player and not game.player["alive"]:
+            if self.dialogue:
+                self.dialogue.close()
+            self.bark = None
             audio.play_slice_sfx("death")
             audio.play_music("title")
+        elif game.screen == "settlement" and self._visit_dialogue_pending:
+            self._on_settlement_opened()
         self._autosave()
 
     def _play_birth_stings(self):
@@ -643,6 +1014,8 @@ class SliceViewer:
                     glyph = cfg["settlement_glyph"]
                     fg = tuple(cfg["settlement_colour"])
                     bg = tuple(cfg["settlement_background"])
+                    # The ground tile is there, but the cottage sprite is missing.
+                    hide_glyph = False
                 if hide_glyph:
                     self._blank_tile_cell(console, sx, sy)
                     continue
@@ -687,7 +1060,7 @@ class SliceViewer:
         self._print_local_legend(console)
         hints = "Arrows/WASD/numpad Move  G Gather  F Flee  H Family  T Tiles  Esc Quit"
         if self.game.screen == "settlement":
-            hints = "↑/↓ Choose  Enter Open  S Sell  Esc Leave  H Family  F1 Help"
+            hints = "↑/↓ Choose  Enter Open  S Sell  N Talk  C Marry  Esc Leave"
             if self.buy_open:
                 hints = "1-4 Buy item  Enter Buy  Esc Back"
         if self.game.screen == "obituary" and self.game.line_ended:
@@ -813,7 +1186,8 @@ class SliceViewer:
             ("> Buy" if self.settlement_index == 1 else "  Buy", "   Food, tool, weapon, bandage"),
             ("> Rest" if self.settlement_index == 2 else "  Rest", "   Restore HP; passes 1 day"),
             ("> Court/Marry" if self.settlement_index == 3 else "  Court/Marry", "   Needs coin and reputation"),
-            ("> Leave settlement" if self.settlement_index == 4 else "  Leave settlement", "   Return to the local map"),
+            ("> Talk" if self.settlement_index == 4 else "  Talk", "   Speak with village folk"),
+            ("> Leave settlement" if self.settlement_index == 5 else "  Leave settlement", "   Return to the local map"),
         ]
         marry = "+ Ready to marry" if (
             not p["married"]
@@ -858,6 +1232,8 @@ class SliceViewer:
         console.print(left + 2, top + 3, "Esc or Leave: back to the local map.", fg=MUTED, bg=(16, 14, 12))
         if self.court_open:
             self._draw_court(console)
+        if self.talk_open:
+            self._draw_talk(console)
         if self.buy_open:
             self._draw_buy(console)
 
@@ -871,7 +1247,25 @@ class SliceViewer:
             mark = ">" if i == self.court_index else " "
             line = f"{mark} {i + 1}  {person['name']}  {person['trait']}"
             console.print(left + 2, top + 4 + i, clip(line, width - 4), fg=TEXT, bg=(16, 14, 12))
-        console.print(left + 2, top + 8, "1-3 or Enter to marry. Esc cancels.", fg=MUTED, bg=(16, 14, 12))
+        console.print(left + 2, top + 8, "1-3 or Enter to choose. Esc cancels.", fg=MUTED, bg=(16, 14, 12))
+
+    def _draw_talk(self, console):
+        choices = self._talk_choices()
+        names = {
+            "reeve": "Reeve",
+            "tavern_keeper": "Tavern keeper",
+            "smith": "Smith",
+            "spouse": self.game.player.get("spouse") or "Spouse",
+        }
+        left, top, width, height = 8, 10, 42, 12
+        console.draw_frame(left, top, width, height, fg=HEADING, bg=(16, 14, 12))
+        console.print(left + 2, top + 1, "TALK", fg=HEADING, bg=(16, 14, 12))
+        console.print(left + 2, top + 2, "Choose someone to speak with:", fg=TEXT, bg=(16, 14, 12))
+        for i, npc in enumerate(choices):
+            mark = ">" if i == self.talk_index else " "
+            line = f"{mark} {i + 1}  {names.get(npc, npc)}"
+            console.print(left + 2, top + 4 + i, clip(line, width - 4), fg=TEXT, bg=(16, 14, 12))
+        console.print(left + 2, top + 9, "1-4 or Enter to talk. Esc back.", fg=MUTED, bg=(16, 14, 12))
 
     def _draw_buy(self, console):
         game = self.game
@@ -1106,7 +1500,9 @@ class SliceViewer:
             "Esc                         back",
             "",
             "In the village: S sell, D food, T tool,",
-            "W weapon, B bandage, R rest, C marry.",
+            "W weapon, B bandage, R rest, C marry,",
+            "N talk. Dialogue: Enter continue, 1-4 reply,",
+            "L history, A auto, X skip seen, Esc leave.",
             "",
             "F1 or Esc closes this help.",
         ]
@@ -1119,6 +1515,9 @@ class SliceViewer:
 
     def present(self, context, console, tileset):
         """Show text, or text plus pixel tiles on the local map."""
+        if self.dialogue_open():
+            present_dialogue(context, console, self.dialogue.snapshot())
+            return
         if self.game is None or self.screen == "start" or not self.tiles_on():
             present_console(context, console)
             return
@@ -1139,6 +1538,8 @@ class SliceViewer:
 
     def render_pixels(self, console, tileset):
         """RGBA picture of the current screen, used by the screenshot tools."""
+        if self.dialogue_open():
+            return tileset.render(console)
         if self.game is None or self.screen == "start" or not self.tiles_on():
             return tileset.render(console)
         if self.game.screen == "family":
@@ -1176,6 +1577,7 @@ def run_slice(seed=42, settlement=None, world=None, settlements=None,
         running = True
         while running:
             viewer.draw(console)
+            # Dialogue is a full scene. Otherwise tiles or text, from the T/K toggle.
             viewer.present(context, console, tileset)
             frames += 1
             if max_frames is not None and frames >= max_frames:
@@ -1194,6 +1596,7 @@ def run_slice(seed=42, settlement=None, world=None, settlements=None,
             else:
                 events = tcod.event.wait(0.05)
             viewer.maybe_finish_succession_music()
+            viewer.tick_dialogue()
             for event in events:
                 event = context.convert_event(event)
                 if isinstance(event, tcod.event.Quit):
@@ -1202,7 +1605,16 @@ def run_slice(seed=42, settlement=None, world=None, settlements=None,
                 if isinstance(event, tcod.event.TextInput):
                     viewer.handle_text(event.text)
                     continue
+                if isinstance(event, tcod.event.MouseButtonDown) and viewer.dialogue_open():
+                    viewer._click_dialogue(event)
+                    continue
+                if isinstance(event, tcod.event.MouseButtonDown) and viewer.bark:
+                    viewer.bark = None
+                    continue
                 if not isinstance(event, tcod.event.KeyDown):
+                    continue
+                if viewer.dialogue_open():
+                    running = viewer._key_dialogue(event.sym, keys, repeat=bool(getattr(event, "repeat", False))) and running
                     continue
                 running = viewer.handle_key(event.sym, keys) and running
             if text_for_test:

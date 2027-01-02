@@ -429,3 +429,42 @@ def test_bad_tile_metadata_falls_back_without_crashing(tmp_path, monkeypatch):
     px = MAP_LEFT + game.player["x"] - cam_x
     py = MAP_TOP + game.player["y"] - cam_y
     assert chr(int(console.ch[py, px])) == "@"
+
+
+def test_missing_cottage_art_falls_back_to_the_settlement_glyph(tmp_path, monkeypatch):
+    def drop_cottage(data):
+        del data["tiles"]["building.cottage"]
+
+    def spoil_cottage(data):
+        data["tiles"]["building.cottage"] = "bad"
+
+    for mutate in (drop_cottage, spoil_cottage):
+        case_dir = tmp_path / mutate.__name__
+        case_dir.mkdir()
+        folder = _write_tileset(case_dir, mutate)
+        monkeypatch.setattr("charter_and_cinders.tiles.tiles_dir", lambda folder=folder: folder)
+        reset_tiles()
+        assert load_tiles()
+        assert not has_tile("building.cottage")
+        assert has_tile("terrain.hills.1")
+
+        viewer = SliceViewer(seed=42)
+        viewer.house_name = "Ashford"
+        viewer.start_new()
+        viewer.use_tiles = True
+        game = viewer.game
+        # Step off the home tile so the settlement glyph is not covered by @.
+        game.player["x"] = game.local_map["home_x"] - 4
+        game.player["y"] = game.local_map["home_y"] + 3
+        console = tcod.console.Console(WINDOW_COLUMNS, WINDOW_ROWS)
+        viewer.draw(console)
+        from charter_and_cinders.settlement_ui import MAP_LEFT, MAP_TOP
+        from charter_and_cinders.slice.viewer import _camera
+
+        cam_x, cam_y = _camera(
+            game.player["x"], game.player["y"], game.local_map["width"], game.local_map["height"]
+        )
+        sx = MAP_LEFT + game.local_map["home_x"] - cam_x
+        sy = MAP_TOP + game.local_map["home_y"] - cam_y
+        assert chr(int(console.ch[sy, sx])) == "o"
+        assert tuple(int(v) for v in console.bg[sy, sx]) == (30, 25, 20)
