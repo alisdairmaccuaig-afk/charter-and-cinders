@@ -24,6 +24,7 @@ datas = collect_data_files("charter_and_cinders")
 datas += [
     (str(PKG / "data"), "charter_and_cinders/data"),
     (str(PKG / "fonts"), "charter_and_cinders/fonts"),
+    (str(PKG / "assets" / "tiles"), "charter_and_cinders/assets/tiles"),
 ]
 
 # Title picture, title theme and any later audio live at the repository root.
@@ -42,7 +43,9 @@ hiddenimports = [
     "charter_and_cinders.region",
     "charter_and_cinders.settlement_ui",
     "charter_and_cinders.settlements",
+    "charter_and_cinders.settings",
     "charter_and_cinders.simulation",
+    "charter_and_cinders.tiles",
     "charter_and_cinders.viewer",
     "charter_and_cinders.world",
     "charter_and_cinders.slice",

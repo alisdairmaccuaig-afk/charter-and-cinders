@@ -10,6 +10,7 @@ import tcod
 import tcod.event
 
 from charter_and_cinders import audio
+from charter_and_cinders.settings import set_tiles_chosen, tiles_chosen
 from charter_and_cinders.settlement_ui import (
     FOOTER_ROW,
     HEADING,
@@ -52,6 +53,18 @@ from charter_and_cinders.slice.game import (
     terrain_glyph,
 )
 from charter_and_cinders.slice.save import load_game, save_game
+from charter_and_cinders.tiles import (
+    TILE_MAP_BG,
+    building_origin,
+    building_tile_name,
+    compose_map_tiles,
+    has_tile,
+    local_ground_name,
+    paint_local_tiles,
+    present_pixels,
+    tile_info,
+    tiles_ready,
+)
 from charter_and_cinders.viewer import (
     load_tileset,
     mouse_cell,
@@ -97,6 +110,7 @@ class SliceViewer:
         self.title_hold_until = None
         self.message = "Name your house, then press Enter."
         self.save_data = load_game()
+        self.use_tiles = tiles_chosen()
         if self.save_data is None and slice_save.LAST_LOAD_WARNING:
             self.message = "The autosave was unreadable. Start a new house."
         surnames = slice_story_surnames()
@@ -285,6 +299,10 @@ class SliceViewer:
         if key == keys.B:
             game.use_bandage()
             self._after_action()
+            return True
+        if key == keys.T:
+            # T is free on the local map. In the village it still buys a tool.
+            self.toggle_tiles()
             return True
         if key == keys.ESCAPE:
             if self.show_inventory:
@@ -916,11 +934,44 @@ class SliceViewer:
             WINDOW_COLUMNS - 2,
         ), fg=TEXT, bg=STATUS_BG)
 
+    def tiles_on(self):
+        """Tiles when the player asked for them and the sheet loaded."""
+        return bool(self.use_tiles) and tiles_ready()
+
+    def toggle_tiles(self):
+        """Switch the local map between pixel tiles and text glyphs."""
+        self.use_tiles = not self.use_tiles
+        set_tiles_chosen(self.use_tiles)
+        if self.use_tiles and not tiles_ready():
+            self.message = "The tile sheet is missing, so the map stays in text."
+        elif self.use_tiles:
+            self.message = "Pixel tiles on. Press T for text."
+        else:
+            self.message = "Text glyphs on. Press T for tiles."
+        if self.game is not None:
+            self.game.add_log(self.message)
+
+    def _blank_tile_cell(self, console, sx, sy):
+        console.ch[sy, sx] = ord(" ")
+        console.fg[sy, sx] = TILE_MAP_BG
+        console.bg[sy, sx] = TILE_MAP_BG
+
     def _draw_map(self, console):
         game = self.game
         local = game.local_map
         cam_x, cam_y = _camera(game.player["x"], game.player["y"], local["width"], local["height"])
         cfg = slice_config()
+        tiles = self.tiles_on()
+        seed = getattr(game, "house_seed", self.seed) or self.seed
+        building_cells = set()
+        if tiles:
+            building = building_tile_name(self.settlement)
+            if has_tile(building):
+                left, top = building_origin(local["home_x"], local["home_y"], building)
+                info_b = tile_info(building) or {"w": 3, "h": 3}
+                for dy in range(int(info_b.get("h", 1))):
+                    for dx in range(int(info_b.get("w", 1))):
+                        building_cells.add((left + dx, top + dy))
         for row in range(MAP_HEIGHT):
             for col in range(MAP_WIDTH):
                 x = cam_x + col
@@ -939,16 +990,35 @@ class SliceViewer:
                     fg = (170, 220, 255)
                     bg = (28, 70, 130)
                 node = local["resources"][y][x]
-                if node is not None:
+                hide_glyph = False
+                resource_tiled = (
+                    node is not None and tiles and has_tile(f"resource.{node['kind']}")
+                )
+                if tiles:
+                    ground = local_ground_name(local, x, y, seed)
+                    hide_glyph = has_tile(ground) or (x, y) in building_cells
+                    if resource_tiled:
+                        hide_glyph = True
+                    elif node is not None:
+                        # The ground tile is there, but this resource has no sprite.
+                        hide_glyph = False
+                if node is not None and not resource_tiled:
                     info = cfg["resources"][node["kind"]]
                     glyph = info["glyph"]
                     fg = tuple(info["colour"])
                     if info.get("background"):
                         bg = tuple(info["background"])
-                if x == local["home_x"] and y == local["home_y"]:
+                if x == local["home_x"] and y == local["home_y"] and not (
+                    tiles and has_tile(building_tile_name(self.settlement))
+                ):
                     glyph = cfg["settlement_glyph"]
                     fg = tuple(cfg["settlement_colour"])
                     bg = tuple(cfg["settlement_background"])
+                    # The ground tile is there, but the cottage sprite is missing.
+                    hide_glyph = False
+                if hide_glyph:
+                    self._blank_tile_cell(console, sx, sy)
+                    continue
                 console.ch[sy, sx] = ord(glyph)
                 console.fg[sy, sx] = fg
                 console.bg[sy, sx] = bg
@@ -958,6 +1028,9 @@ class SliceViewer:
             sx = MAP_LEFT + enemy["x"] - cam_x
             sy = MAP_TOP + enemy["y"] - cam_y
             if MAP_LEFT <= sx < MAP_LEFT + MAP_WIDTH and MAP_TOP <= sy < MAP_TOP + MAP_HEIGHT:
+                if tiles and has_tile(f"enemy.{enemy['kind']}"):
+                    self._blank_tile_cell(console, sx, sy)
+                    continue
                 info = cfg["enemies"][enemy["kind"]]
                 console.ch[sy, sx] = ord(info["glyph"])
                 console.fg[sy, sx] = tuple(info["colour"])
@@ -966,8 +1039,11 @@ class SliceViewer:
         px = MAP_LEFT + game.player["x"] - cam_x
         py = MAP_TOP + game.player["y"] - cam_y
         if MAP_LEFT <= px < MAP_LEFT + MAP_WIDTH and MAP_TOP <= py < MAP_TOP + MAP_HEIGHT:
-            console.ch[py, px] = ord(cfg["player_glyph"])
-            console.fg[py, px] = tuple(cfg["player_colour"])
+            if tiles and has_tile("player"):
+                self._blank_tile_cell(console, px, py)
+            else:
+                console.ch[py, px] = ord(cfg["player_glyph"])
+                console.fg[py, px] = tuple(cfg["player_colour"])
         place = f"Near {self.settlement.name}"
         if self.game.at_home():
             place = f"Home - {self.settlement.name}"
@@ -982,7 +1058,7 @@ class SliceViewer:
             self._draw_panel(console)
         self._print_log(console, self.game.log)
         self._print_local_legend(console)
-        hints = "Arrows/WASD/numpad Move  G Gather  F Flee  H Family  Esc Quit"
+        hints = "Arrows/WASD/numpad Move  G Gather  F Flee  H Family  T Tiles  Esc Quit"
         if self.game.screen == "settlement":
             hints = "↑/↓ Choose  Enter Open  S Sell  N Talk  C Marry  Esc Leave"
             if self.buy_open:
@@ -1420,6 +1496,7 @@ class SliceViewer:
             "F                           flee",
             "H                           family tree",
             "E                           eat food",
+            "T                           tiles or text map",
             "Esc                         back",
             "",
             "In the village: S sell, D food, T tool,",
@@ -1434,6 +1511,49 @@ class SliceViewer:
         for i, line in enumerate(lines):
             colour = HEADING if i == 0 else TEXT
             console.print(left + 2, top + 1 + i, clip(line, width - 4), fg=colour, bg=(10, 10, 16))
+
+
+    def present(self, context, console, tileset):
+        """Show text, or text plus pixel tiles on the local map."""
+        if self.dialogue_open():
+            present_dialogue(context, console, self.dialogue.snapshot())
+            return
+        if self.game is None or self.screen == "start" or not self.tiles_on():
+            present_console(context, console)
+            return
+        if self.game.screen == "family":
+            present_console(context, console)
+            return
+        game = self.game
+        local = game.local_map
+        cam_x, cam_y = _camera(game.player["x"], game.player["y"], local["width"], local["height"])
+
+        def paint(pixels):
+            paint_local_tiles(
+                pixels, game, cam_x, cam_y, MAP_LEFT, MAP_TOP, MAP_WIDTH, MAP_HEIGHT
+            )
+
+        pixels = compose_map_tiles(console, tileset, paint)
+        present_pixels(context, pixels)
+
+    def render_pixels(self, console, tileset):
+        """RGBA picture of the current screen, used by the screenshot tools."""
+        if self.dialogue_open():
+            return tileset.render(console)
+        if self.game is None or self.screen == "start" or not self.tiles_on():
+            return tileset.render(console)
+        if self.game.screen == "family":
+            return tileset.render(console)
+        game = self.game
+        local = game.local_map
+        cam_x, cam_y = _camera(game.player["x"], game.player["y"], local["width"], local["height"])
+
+        def paint(pixels):
+            paint_local_tiles(
+                pixels, game, cam_x, cam_y, MAP_LEFT, MAP_TOP, MAP_WIDTH, MAP_HEIGHT
+            )
+
+        return compose_map_tiles(console, tileset, paint)
 
 
 def run_slice(seed=42, settlement=None, world=None, settlements=None,
@@ -1457,10 +1577,8 @@ def run_slice(seed=42, settlement=None, world=None, settlements=None,
         running = True
         while running:
             viewer.draw(console)
-            if viewer.dialogue_open():
-                present_dialogue(context, console, viewer.dialogue.snapshot())
-            else:
-                present_console(context, console)
+            # Dialogue is a full scene. Otherwise tiles or text, from the T/K toggle.
+            viewer.present(context, console, tileset)
             frames += 1
             if max_frames is not None and frames >= max_frames:
                 break

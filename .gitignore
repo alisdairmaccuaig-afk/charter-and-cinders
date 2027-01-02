@@ -78,6 +78,9 @@ output-images/
 slice_autosave.json
 slice_autosave.json.bak
 
+# Player settings, including the tiles/text map choice
+charter_settings.json
+
 # PyInstaller leftovers besides build/ and dist/
 *.manifest
 packaging/charter.ico

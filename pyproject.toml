@@ -38,7 +38,7 @@ charter-and-cinders = "charter_and_cinders.main:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-charter_and_cinders = ["data/*.json", "fonts/*"]
+charter_and_cinders = ["data/*.json", "fonts/*", "assets/tiles/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

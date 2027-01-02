@@ -41,6 +41,12 @@ def choose_layout(width, height, touch_px=MIN_TOUCH_CSS_PX, insets=None):
             # Sound and Legend sit on the panel, so they never cover a badge.
             "mute": (left + inner_w - mute_size - gap, panel_y + gap, mute_size, mute_size),
             "legend": (left + gap, panel_y + gap, max(mute_size, int(88 * scale)), mute_size),
+            "tiles": (
+                left + gap + max(mute_size, int(88 * scale)) + gap,
+                panel_y + gap,
+                mute_size,
+                mute_size,
+            ),
             "button_h": button_h,
             "gap": gap,
             "bottom_pad": bottom_pad,
@@ -57,6 +63,12 @@ def choose_layout(width, height, touch_px=MIN_TOUCH_CSS_PX, insets=None):
         "bar": (left, top + map_h, inner_w, bar_h),
         "mute": (left + map_w + panel_w - mute_size - gap, top + gap, mute_size, mute_size),
         "legend": (left + map_w + gap, top + gap, max(mute_size, int(88 * scale)), mute_size),
+        "tiles": (
+            left + map_w + gap + max(mute_size, int(88 * scale)) + gap,
+            top + gap,
+            mute_size,
+            mute_size,
+        ),
         "button_h": button_h,
         "gap": gap,
         "bottom_pad": bottom + gap,

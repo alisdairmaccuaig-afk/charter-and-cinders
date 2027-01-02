@@ -477,6 +477,7 @@ def draw_help(console):
         "G               change group sorting",
         "PgUp / PgDn     group pages",
         "T / Shift+T     one month / one year",
+        "K               tiles or text map",
         "F2              full legend",
         "F3              minigames",
         "F11             fullscreen",
