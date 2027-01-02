@@ -50,24 +50,50 @@ _TILES = None
 
 
 def _tiles():
-    """Load the tile helpers the first time a map actually needs them."""
+    """Load the tile helpers the first time a map actually needs them.
+
+    The browser build may not have Pillow yet. A failed import must not
+    stop the world map: callers fall back to the colour map.
+    """
     global _TILES
     if _TILES is None:
-        from charter_and_cinders import tiles as tile_mod
+        try:
+            from charter_and_cinders import tiles as tile_mod
+        except Exception as exc:
+            # Pillow may still be installing. Leave the cache empty so a
+            # later frame can try again, and draw the colour map meanwhile.
+            print("tiles unavailable:", type(exc).__name__, exc)
+            return None
         _TILES = tile_mod
     return _TILES
 
 
 def tiles_ready():
-    return _tiles().tiles_ready()
+    tiles = _tiles()
+    if tiles is None:
+        return False
+    try:
+        return bool(tiles.tiles_ready())
+    except Exception as exc:
+        print("tiles not ready:", type(exc).__name__, exc)
+        return False
 
 
 def has_tile(name):
-    return _tiles().has_tile(name)
+    tiles = _tiles()
+    if tiles is None:
+        return False
+    try:
+        return bool(tiles.has_tile(name))
+    except Exception:
+        return False
 
 
 def building_tile_name(settlement):
-    return _tiles().building_tile_name(settlement)
+    tiles = _tiles()
+    if tiles is None:
+        return None
+    return tiles.building_tile_name(settlement)
 
 
 # Colours for the plain title screen and the game chrome.
@@ -298,6 +324,9 @@ class WebGame:
         self.scaled_origin = (0, 0)
         self.start_failed = False
         self.retry_rect = None
+        self._tools_ready = False
+        self._tools_error = None
+        self._tools_lock = None
         self.badge_offsets = {}
         self.badge_cache_key = None
         self.badge_cache = None
@@ -514,45 +543,73 @@ class WebGame:
         _GLYPH_CACHE.clear()
         _BADGE_CACHE.clear()
 
-    async def _load_world_tools(self):
-        """Import numpy and the simulation only when a world is about to be built."""
+    async def _install_browser_wheel(self, name):
+        """Install one pygbag wheel. A missing optional wheel is not fatal."""
+        if sys.platform != "emscripten":
+            return
+        import importlib
+
+        import aio.pep0723 as pep0723
+        try:
+            await pep0723.pip_install(name)
+        except Exception as exc:
+            print(f"{name} pip_install:", type(exc).__name__, exc)
+        importlib.invalidate_caches()
+        env = "/data/data/org.python/assets/build/env"
+        if env not in sys.path:
+            sys.path.insert(0, env)
+
+    async def _ensure_world_tools(self):
+        """Import numpy and the simulation. Safe to call more than once."""
         global Simulation, generate_region, region_of_world_tile
         global TIER_BY_ID, panel_lines, region_settlement_tiles
         global settlement_for_world_tile, world_settlement_tiles, wrap_text
 
+        if self._tools_ready:
+            return
+        if self._tools_lock is None:
+            self._tools_lock = asyncio.Lock()
+        async with self._tools_lock:
+            if self._tools_ready:
+                return
+            await self._install_browser_wheel("numpy")
+            try:
+                import numpy  # noqa: F401
+            except Exception as exc:
+                print("numpy import failed:", type(exc).__name__, exc)
+                self._tools_error = exc
+                raise
+
+            from charter_and_cinders import web_info
+            from charter_and_cinders.region import generate_region, region_of_world_tile
+            from charter_and_cinders.settlements import TIER_BY_ID
+            from charter_and_cinders.simulation import Simulation
+            panel_lines = web_info.panel_lines
+            wrap_text = web_info.wrap_text
+            region_settlement_tiles = web_info.region_settlement_tiles
+            settlement_for_world_tile = web_info.settlement_for_world_tile
+            world_settlement_tiles = web_info.world_settlement_tiles
+            self._tools_ready = True
+            self._tools_error = None
+            # Tiles need Pillow. If the browser cannot import it, the colour
+            # map still plays.
+            tiles_ready()
+
+    async def _preload_world_tools(self):
+        """Fetch numpy while the title is on screen, without covering it."""
+        try:
+            await self._ensure_world_tools()
+        except Exception as exc:
+            print("preload world tools:", type(exc).__name__, exc)
+
+    async def _load_world_tools(self):
+        """Import numpy and the simulation only when a world is about to be built."""
         self.loading_text = "Loading world tools..."
         self.loading_step = "Loading world tools"
         self.draw()
         pygame.display.flip()
         await asyncio.sleep(0)
-        if sys.platform == "emscripten":
-            # Numpy is not a boot dependency, so install its wheel only now.
-            import importlib
-
-            import aio.pep0723 as pep0723
-            try:
-                await pep0723.pip_install("numpy")
-            except Exception as exc:
-                print("numpy pip_install:", type(exc).__name__, exc)
-            importlib.invalidate_caches()
-            env = "/data/data/org.python/assets/build/env"
-            if env not in sys.path:
-                sys.path.insert(0, env)
-        try:
-            import numpy  # noqa: F401
-        except Exception as exc:
-            print("numpy import failed:", type(exc).__name__, exc)
-            raise
-
-        from charter_and_cinders import web_info
-        from charter_and_cinders.region import generate_region, region_of_world_tile
-        from charter_and_cinders.settlements import TIER_BY_ID
-        from charter_and_cinders.simulation import Simulation
-        panel_lines = web_info.panel_lines
-        wrap_text = web_info.wrap_text
-        region_settlement_tiles = web_info.region_settlement_tiles
-        settlement_for_world_tile = web_info.settlement_for_world_tile
-        world_settlement_tiles = web_info.world_settlement_tiles
+        await self._ensure_world_tools()
 
     async def open_minigames(self):
         """Run the minigame launcher on this window, then return to the title.
@@ -1548,6 +1605,9 @@ class WebGame:
 
     async def run(self):
         self.open_window()
+        # Title is already on screen. Load numpy in the background so Tap to
+        # start does not sit on a grey canvas while the wheel compiles.
+        asyncio.create_task(self._preload_world_tools())
         running = True
         while running:
           try:

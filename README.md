@@ -208,8 +208,8 @@ python tools/qa_gates.py
 ```
 
 The script prints a PASS/WARN/FAIL table, writes `qa_results.json`, and exits
-non-zero if any gate fails. `QA_PERF_SCALE` (default 1.5) loosens the absolute
-frame-time limits on slower machines.
+non-zero if any gate fails. `QA_PERF_SCALE` defaults to 1 locally. CI sets it
+to 1.5 so slower runners do not fail the absolute frame-time limits.
 
 ## Controls
 

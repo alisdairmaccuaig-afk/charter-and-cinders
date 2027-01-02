@@ -173,7 +173,7 @@ def gate_determinism():
     gate = Gate("determinism", "Determinism")
     mismatches = []
     hashes = {}
-    for seed in (42, 7):
+    for seed in (42, 7, 3):
         first = _house_snapshot(seed)
         second = _house_snapshot(seed)
         hashes[str(seed)] = {
@@ -211,7 +211,7 @@ def gate_determinism():
     if mismatches:
         gate.fail("; ".join(mismatches))
     else:
-        gate.ok("seeds 42 and 7 replay and save-load match")
+        gate.ok("seeds 42, 7 and 3 replay and save-load match")
     return gate
 
 
@@ -849,8 +849,6 @@ def gate_balance():
         gate.fail(f"only {houses} houses; {detail}")
     elif 75 <= heir_percent <= 85:
         gate.ok(detail)
-    elif 70 <= heir_percent < 75 or 85 < heir_percent <= 90:
-        gate.warn(detail)
     else:
         gate.fail(detail)
     return gate
@@ -873,7 +871,7 @@ def gate_growth():
         end = total_population(sim)
         annual = annual_growth_rate(start, end, years)
     except Exception as exc:  # noqa: BLE001
-        gate.warn(f"could not measure growth: {exc}")
+        gate.fail(f"could not measure growth: {exc}")
         return gate
     percent = annual * 100.0
     gate.metrics = {
@@ -892,28 +890,57 @@ def gate_growth():
 
 
 def _frame_times(use_tiles, frames=300):
-    import tcod
+    """Measure frames in a fresh process so earlier gates do not skew them."""
+    measured = _bench_frames(SRC, use_tiles, frames)
+    if measured is None:
+        raise RuntimeError("local frame benchmark failed")
+    return measured
 
-    from charter_and_cinders.settlement_ui import WINDOW_COLUMNS, WINDOW_ROWS
-    from charter_and_cinders.slice.viewer import SliceViewer
-    from charter_and_cinders.tiles import reset_tiles
-    from charter_and_cinders.viewer import TILE_SIZE, load_tileset
 
-    tileset = load_tileset(TILE_SIZE)
-    console = tcod.console.Console(WINDOW_COLUMNS, WINDOW_ROWS)
-    viewer = SliceViewer(seed=42)
-    viewer.house_name = "Ashford"
-    viewer.start_new()
-    viewer.use_tiles = use_tiles
-    reset_tiles()
-    for _ in range(5):
-        viewer.draw(console)
-        viewer.render_pixels(console, tileset)
-    started = time.perf_counter()
-    for _ in range(frames):
-        viewer.draw(console)
-        viewer.render_pixels(console, tileset)
-    return (time.perf_counter() - started) / frames * 1000.0
+def _bench_frames(pythonpath, use_tiles, frames=300):
+    script = r"""
+import json, os, sys, time
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_RENDER_DRIVER", "software")
+import tcod
+from charter_and_cinders.settlement_ui import WINDOW_COLUMNS, WINDOW_ROWS
+from charter_and_cinders.slice.viewer import SliceViewer
+from charter_and_cinders.tiles import reset_tiles
+from charter_and_cinders.viewer import TILE_SIZE, load_tileset
+
+use_tiles = sys.argv[1] == "1"
+frames = int(sys.argv[2])
+tileset = load_tileset(TILE_SIZE)
+console = tcod.console.Console(WINDOW_COLUMNS, WINDOW_ROWS)
+viewer = SliceViewer(seed=42)
+viewer.house_name = "Ashford"
+viewer.start_new()
+viewer.use_tiles = use_tiles
+reset_tiles()
+for _ in range(5):
+    viewer.draw(console)
+    viewer.render_pixels(console, tileset)
+started = time.perf_counter()
+for _ in range(frames):
+    viewer.draw(console)
+    viewer.render_pixels(console, tileset)
+print((time.perf_counter() - started) / frames * 1000.0)
+"""
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(pythonpath)
+    result = subprocess.run(
+        [sys.executable, "-c", script, "1" if use_tiles else "0", str(frames)],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        return None
+    try:
+        return float(result.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return None
 
 
 def _main_frame_times(main_dir):
@@ -970,9 +997,12 @@ print(json.dumps({"tile_ms": bench(True), "text_ms": bench(False)}))
 
 def gate_frames(main_dir):
     gate = Gate("frames", "Local-map frame time")
-    scale = float(os.environ.get("QA_PERF_SCALE", "1.5"))
+    scale = float(os.environ.get("QA_PERF_SCALE", "1"))
     tile_ms = _frame_times(True)
     text_ms = _frame_times(False)
+    if tile_ms is None or text_ms is None:
+        gate.fail("local frame benchmark failed")
+        return gate
     tile_limit = 50.0 * scale
     text_limit = 35.0 * scale
     main_times = _main_frame_times(main_dir)
@@ -989,7 +1019,9 @@ def gate_frames(main_dir):
         problems.append(f"tile {tile_ms:.2f} ms > {tile_limit:.2f}")
     if text_ms > text_limit:
         problems.append(f"text {text_ms:.2f} ms > {text_limit:.2f}")
-    if main_times:
+    if not main_times:
+        problems.append("main frame timings unavailable")
+    else:
         if tile_ms > main_times["tile_ms"] * 1.20:
             problems.append(
                 f"tile slowdown {tile_ms:.2f} vs main {main_times['tile_ms']:.2f}"
@@ -1088,7 +1120,7 @@ print(time.perf_counter() - started)
         text=True,
     )
     if result.returncode != 0:
-        gate.warn("cold start subprocess failed")
+        gate.fail("cold start subprocess failed")
         gate.metrics = {"stderr": result.stderr[-400:]}
         return gate
     elapsed = float(result.stdout.strip().splitlines()[-1])
@@ -1110,23 +1142,45 @@ def print_table(gates):
     print("-" * 78)
 
 
+def _run_gate(key, title, fn, *args):
+    """Run one gate. An unexpected exception is a FAIL, not a crash of the runner."""
+    try:
+        return fn(*args)
+    except Exception as exc:  # noqa: BLE001
+        gate = Gate(key, title)
+        gate.fail(f"{type(exc).__name__}: {exc}")
+        return gate
+
+
 def main():
     started = time.perf_counter()
     gates = []
     main_dir = None
     checkout_info = None
+    skip_lint = os.environ.get("QA_SKIP_LINT_TESTS", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
     try:
-        gates.append(gate_lint_and_tests())
-        gates.append(gate_determinism())
+        gates.append(_run_gate("determinism", "Determinism", gate_determinism))
         main_dir, checkout_info = prepare_main_checkout()
-        gates.append(gate_world_map(main_dir))
-        gates.append(gate_rivers_and_regions())
-        gates.append(gate_saves())
-        gates.append(gate_balance())
-        gates.append(gate_growth())
-        gates.append(gate_frames(main_dir))
-        gates.append(gate_load_and_memory())
-        gates.append(gate_cold_start())
+        gates.append(_run_gate("world_map", "World map pixels", gate_world_map, main_dir))
+        gates.append(_run_gate("rivers_regions", "Rivers and regions", gate_rivers_and_regions))
+        gates.append(_run_gate("saves", "Saves", gate_saves))
+        # Measure frames before the long pytest and balance runs, while the
+        # machine is still cool. The absolute limits stay the same.
+        gates.append(_run_gate("frames", "Local-map frame time", gate_frames, main_dir))
+        gates.append(_run_gate("balance", "Balance bot", gate_balance))
+        gates.append(_run_gate("growth", "Settlement growth", gate_growth))
+        gates.append(_run_gate("load_memory", "Load time and generation memory", gate_load_and_memory))
+        gates.append(_run_gate("cold_start", "Cold start", gate_cold_start))
+        if skip_lint:
+            gate = Gate("lint_tests", "Ruff and pytest")
+            gate.ok("skipped; the test job already ran ruff and pytest")
+            gates.append(gate)
+        else:
+            gates.append(_run_gate("lint_tests", "Ruff and pytest", gate_lint_and_tests))
     finally:
         if main_dir is not None:
             run_cmd(["git", "worktree", "remove", "--force", str(main_dir)])

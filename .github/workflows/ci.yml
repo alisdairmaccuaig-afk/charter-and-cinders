@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 jobs:
   test:
@@ -15,6 +17,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
       - name: Install system packages
         run: sudo apt-get update && sudo apt-get install -y libsdl2-2.0-0 fonts-dejavu-core
       - name: Install
@@ -44,6 +47,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
       - name: Install system packages
         run: sudo apt-get update && sudo apt-get install -y libsdl2-2.0-0 fonts-dejavu-core
       - name: Install
@@ -51,6 +55,8 @@ jobs:
       - name: Fetch main
         run: git fetch origin main
       - name: QA gates
+        env:
+          QA_SKIP_LINT_TESTS: "1"
         run: python tools/qa_gates.py
       - name: Upload QA results
         if: always()
@@ -68,8 +74,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
       - name: Install
         run: pip install -e ".[web]" playwright
+      - name: Cache Chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('**/pyproject.toml') }}
       - name: Install Chromium
         run: python -m playwright install --with-deps chromium
       - name: Build the browser bundle
