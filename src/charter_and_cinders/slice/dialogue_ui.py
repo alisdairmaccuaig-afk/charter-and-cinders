@@ -27,11 +27,12 @@ WINDOW_H = 54 * TILE_SIZE
 # Wireframe rectangles in cells: (x, y, w, h)
 BACKDROP_CELLS = (0, 0, 96, 54)
 PORTRAIT_RIGHT = (50, 2, 44, 45)
-NAME_RIGHT_REPLIES = (50, 36, 44, 3)
 BOX_WITH_REPLIES = (2, 38, 92, 15)
 BOX_WITHOUT_REPLIES = (2, 46, 92, 7)
-NAME_RIGHT_PLAIN = (50, 44, 44, 3)
-FACTS_PLATE = (2, 3, 44, 21)
+# Wider than the old 44-cell plate so a requirement can sit on one line.
+FACTS_PLATE = (2, 3, 48, 21)
+BOX_RIGHT = 93
+BOX_LEFT = 2
 
 
 def draw_dialogue(console, state):
@@ -42,10 +43,10 @@ def draw_dialogue(console, state):
     replies = state.get("replies") or []
     if state.get("kind") == "marriage" and state.get("marriage"):
         _draw_facts_console(console, state["marriage"])
-    name_box = NAME_RIGHT_REPLIES if replies else NAME_RIGHT_PLAIN
     box = BOX_WITH_REPLIES if replies else BOX_WITHOUT_REPLIES
-    _draw_name_console(console, name_box, state.get("speaker") or "Chronicle")
     _draw_box_console(console, box, state)
+    name_box = name_tab_box(state.get("speaker") or "Chronicle", state.get("speaker_side"), box)
+    _draw_name_console(console, name_box, state.get("speaker") or "Chronicle")
     _draw_bottom_bar(console, state)
     if state.get("history_open"):
         draw_dialogue_history(console, state)
@@ -114,10 +115,10 @@ def compose_dialogue_image(state, tileset=None):
     _paint_top_bar(draw, font, state)
     if kind == "marriage" and state.get("marriage"):
         _paint_facts(draw, font, state["marriage"])
-    name_box = NAME_RIGHT_REPLIES if state.get("replies") else NAME_RIGHT_PLAIN
-    _paint_plate(draw, name_box)
-    _paint_text(draw, font, name_box[0] + 1, name_box[1] + 1, "> " + (state.get("speaker") or "Chronicle"), GOLD)
     _paint_box(draw, font, box, state)
+    name_box = name_tab_box(state.get("speaker") or "Chronicle", state.get("speaker_side"), box)
+    _paint_plate(draw, name_box)
+    _paint_text(draw, font, name_box[0] + 2, name_box[1], state.get("speaker") or "Chronicle", GOLD)
     _paint_bottom_bar(draw, font, state)
     if state.get("history_open"):
         _paint_history(draw, font, state)
@@ -183,13 +184,44 @@ def _frame(console, x, y, w, h):
     console.draw_frame(x, y, w, h, fg=HEADING, bg=PLATE)
 
 
+def dialogue_box(state):
+    """Dialogue box for the current reply or linear page."""
+    return BOX_WITH_REPLIES if state.get("replies") else BOX_WITHOUT_REPLIES
+
+
+def name_tab_box(speaker, side, box):
+    """Compact name tab sitting on the dialogue box top border.
+
+    Width is the name plus 4 cells. A right speaker lines up with column 93;
+    a left speaker starts at column 2. The tab is 2 rows tall.
+    """
+    name = str(speaker or "Chronicle")
+    width = min(box[2], max(5, len(name) + 4))
+    if side == "left":
+        x = BOX_LEFT
+    else:
+        x = BOX_RIGHT - width + 1
+    y = box[1] - 1
+    return (x, y, width, 2)
+
+
+def page_counter(state):
+    """'Page 1 of 2' when the text runs to more than one page."""
+    count = int(state.get("page_count") or 1)
+    if count <= 1:
+        return ""
+    index = int(state.get("page_index") or 0) + 1
+    return f"Page {index} of {count}"
+
+
+def top_bar_title(state):
+    """Mode, settlement and location for the top bar."""
+    return f"[DIALOGUE] {state.get('settlement', '')} - {state.get('location', '')}"
+
+
 def _draw_top_bar(console, state):
     _fill(console, 0, 0, 96, 1, PLATE)
-    leave = "B Back" if state.get("kind") == "marriage" else "Esc Leave"
-    auto = "A Auto: on" if state.get("auto") else "A Auto: off"
-    title = f"[DIALOGUE] {state.get('settlement', '')} - {state.get('location', '')}"
-    console.print(1, 0, title[:40], fg=HEADING, bg=PLATE)
-    console.print(42, 0, f"[L History]  [{auto}]  [X Skip seen]  [{leave}]", fg=TEXT, bg=PLATE)
+    console.print(1, 0, top_bar_title(state)[:94], fg=HEADING, bg=PLATE)
 
 
 def _draw_bottom_bar(console, state):
@@ -209,7 +241,7 @@ def _draw_name_console(console, box, speaker):
     x, y, w, h = box
     _fill(console, x, y, w, h, PLATE)
     _frame(console, x, y, w, h)
-    console.print(x + 1, y + 1, ("> " + speaker)[: w - 2], fg=GOLD, bg=PLATE)
+    console.print(x + 2, y, str(speaker)[: max(1, w - 4)], fg=GOLD, bg=PLATE)
 
 
 def _draw_box_console(console, box, state):
@@ -220,9 +252,10 @@ def _draw_box_console(console, box, state):
     for i, line in enumerate(lines[:3]):
         console.print(4, y + 1 + i, str(line)[:BODY_WIDTH], fg=MAIN_TEXT, bg=PLATE)
     replies = state.get("replies") or []
-    page = f"{state.get('page_index', 0) + 1}/{state.get('page_count', 1)}"
+    counter = page_counter(state)
     if replies:
-        console.print(4, y + 4, ("─" * 60) + f" {page}   Choose a reply", fg=SECONDARY, bg=PLATE)
+        header = "Choose a reply" if not counter else f"{counter}   Choose a reply"
+        console.print(4, y + 4, header[:88], fg=SECONDARY, bg=PLATE)
         for i, reply in enumerate(replies[:4]):
             selected = i == state.get("reply_index", 0)
             mark = ">" if selected else " "
@@ -235,7 +268,8 @@ def _draw_box_console(console, box, state):
     else:
         more = "v Close [Enter]" if state.get("page_index", 0) >= state.get("page_count", 1) - 1 else "v More [Enter]"
         note = state.get("skip_note") or ""
-        footer = f"{note + '   ' if note else ''}{page}   {more}"
+        parts = [part for part in (note, counter, more) if part]
+        footer = "   ".join(parts)
         console.print(4, y + 4, footer.rjust(88)[:88], fg=SECONDARY, bg=PLATE)
 
 
@@ -249,32 +283,37 @@ def _draw_facts_console(console, facts):
         console.print(x + 2, y + 1 + i, line[: w - 4], fg=colour, bg=PLATE)
 
 
-def _facts_lines(facts):
-    coin_mark = "+" if facts["coin_ok"] else "x"
-    rep_mark = "+" if facts["reputation_ok"] else "x"
+def requirement_line(ok, label, have, need, short):
+    """One confirmation line, for example '+ Coin: have 18 / need 14 - met'."""
+    mark = "+" if ok else "x"
+    status = "met" if ok else f"short by {short}"
+    return f"{mark} {label}: have {have} / need {need} - {status}"
+
+
+def facts_lines(facts):
+    """Marriage confirmation plate text, shared by desktop and phone."""
     lines = [
         "COURT / MARRY",
         "────────────────────────────",
         facts["name"],
         f"Age {facts['age']} | Trait: {facts['trait']}",
-        (facts.get("effect") or "")[:40],
+        (facts.get("effect") or "")[:44],
         "────────────────────────────",
-        f"{coin_mark} Coin: have {facts['coin']} / need {facts['coin_need']}",
+        requirement_line(
+            facts["coin_ok"], "Coin", facts["coin"], facts["coin_need"], facts["coin_short"]
+        ),
+        requirement_line(
+            facts["reputation_ok"],
+            "Reputation",
+            facts["reputation"],
+            facts["reputation_need"],
+            facts["reputation_short"],
+        ),
+        "────────────────────────────",
     ]
-    if facts["coin_ok"]:
-        lines.append("  Met")
-    else:
-        lines.append(f"  Not enough coin: need {facts['coin_short']} more")
-    lines.append("")
-    lines.append(f"{rep_mark} Reputation: have {facts['reputation']} / need {facts['reputation_need']}")
-    if facts["reputation_ok"]:
-        lines.append("  Met")
-    else:
-        lines.append(f"  Not enough reputation: need {facts['reputation_short']} more")
-    lines.append("────────────────────────────")
     if facts["ready"]:
         lines.append(f"After marriage: {facts['after_coin']} coin")
-        lines.append(f"Marriage takes {facts['hours']} hours.")
+        lines.append(f"The wedding takes {facts['hours']} hours.")
     else:
         lines.append("Cannot marry yet.")
         lines.append("Closing costs nothing.")
@@ -282,6 +321,10 @@ def _facts_lines(facts):
     if facts.get("charming"):
         lines.append("Charming: reputation need -30%")
     return lines
+
+
+def _facts_lines(facts):
+    return facts_lines(facts)
 
 
 def _covers(rect, cell):
@@ -309,12 +352,7 @@ def _paint_text(draw, font, col, row, text, colour):
 
 def _paint_top_bar(draw, font, state):
     draw.rectangle((0, 0, WINDOW_W, TILE_SIZE), fill=PLATE + (255,))
-    leave = "B Back" if state.get("kind") == "marriage" else "Esc Leave"
-    auto = "A Auto: on" if state.get("auto") else "A Auto: off"
-    title = f"[DIALOGUE] {state.get('settlement', '')} - {state.get('location', '')}"
-    draw.text((TILE_SIZE, 1), title, font=font, fill=GOLD)
-    right = f"[L History]  [{auto}]  [X Skip seen]  [{leave}]"
-    draw.text((42 * TILE_SIZE, 1), right, font=font, fill=MAIN_TEXT)
+    draw.text((TILE_SIZE, 1), top_bar_title(state), font=font, fill=GOLD)
 
 
 def _paint_bottom_bar(draw, font, state):
@@ -337,9 +375,10 @@ def _paint_box(draw, font, box, state):
     for i, line in enumerate(lines[:3]):
         _paint_text(draw, font, 4, y + 1 + i, str(line)[:BODY_WIDTH], MAIN_TEXT)
     replies = state.get("replies") or []
-    page = f"{state.get('page_index', 0) + 1}/{state.get('page_count', 1)}"
+    counter = page_counter(state)
     if replies:
-        _paint_text(draw, font, 4, y + 4, f"{page}   Choose a reply", SECONDARY)
+        header = "Choose a reply" if not counter else f"{counter}   Choose a reply"
+        _paint_text(draw, font, 4, y + 4, header, SECONDARY)
         for i, reply in enumerate(replies[:4]):
             selected = i == state.get("reply_index", 0)
             mark = ">" if selected else " "
@@ -353,13 +392,14 @@ def _paint_box(draw, font, box, state):
             _paint_text(draw, font, 4, row, label[:88], GOLD if selected else MAIN_TEXT)
     else:
         more = "v Close [Enter]" if state.get("page_index", 0) >= state.get("page_count", 1) - 1 else "v More [Enter]"
-        _paint_text(draw, font, 50, y + 4, f"{page}   {more}", SECONDARY)
+        footer = f"{counter}   {more}" if counter else more
+        _paint_text(draw, font, 50, y + 4, footer, SECONDARY)
 
 
 def _paint_facts(draw, font, facts):
     _paint_plate(draw, FACTS_PLATE)
     x, y, w, h = FACTS_PLATE
-    for i, line in enumerate(_facts_lines(facts)[: h - 2]):
+    for i, line in enumerate(facts_lines(facts)[: h - 2]):
         colour = GOLD if i == 0 else MAIN_TEXT
         _paint_text(draw, font, x + 2, y + 1 + i, line[: w - 4], colour)
 

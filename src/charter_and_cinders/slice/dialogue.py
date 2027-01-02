@@ -267,6 +267,7 @@ class DialogueController:
             "kind": self.kind,
             "npc": self.npc,
             "speaker": self.speaker,
+            "speaker_side": "right",
             "page_lines": page,
             "page_index": self.page_index,
             "page_count": max(1, len(self.pages)),

@@ -9,6 +9,11 @@ import pygame
 
 from charter_and_cinders.slice.dialogue import wrap_lines
 from charter_and_cinders.slice.dialogue_art import load_backdrop, load_portrait
+from charter_and_cinders.slice.dialogue_ui import (
+    facts_lines,
+    page_counter,
+    top_bar_title,
+)
 from charter_and_cinders.web_layout import dialogue_layout
 
 INK = (18, 14, 12)
@@ -35,8 +40,9 @@ def draw_phone_dialogue(surface, state, insets=None, font_loader=None):
     font_loader = font_loader or _default_font
     _draw_header(surface, layout, state, font_loader)
     _draw_art(surface, layout, state)
-    _draw_name(surface, layout, state, font_loader)
+    _draw_location(surface, layout, state, font_loader)
     _draw_body(surface, layout, state, font_loader)
+    _draw_name(surface, layout, state, font_loader)
     if state.get("kind") == "marriage" and state.get("marriage"):
         _draw_facts(surface, layout, state["marriage"], font_loader)
     _draw_replies(surface, layout, state, font_loader)
@@ -71,7 +77,12 @@ def _draw_header(surface, layout, state, font_loader):
 
 
 def _draw_art(surface, layout, state):
-    x, y, w, h = layout["art"]
+    # Carry the painting through the old name strip so the compact tab
+    # can sit on the dialogue box instead of a full-width bar.
+    art = layout["art"]
+    name = layout["name"]
+    x, y, w = art[0], art[1], art[2]
+    h = name[1] + name[3] - art[1]
     npc = state.get("npc") or "reeve"
     backdrop, _key = load_backdrop(npc, state.get("kind"))
     painted = pygame.image.fromstring(backdrop.tobytes(), backdrop.size, "RGB")
@@ -99,15 +110,47 @@ def _cover(image, width, height):
     return cropped
 
 
+def _draw_location(surface, layout, state, font_loader):
+    """Place and location on a solid plate under the header buttons."""
+    font = font_loader(16)
+    title = top_bar_title(state)
+    art = layout["art"]
+    max_w = max(80, art[2] - 8)
+    lines = _measure_wrap(font, title, max_w - 16)
+    line_h = 20
+    plate_h = 8 + line_h * len(lines)
+    plate_w = min(max_w, max(font.size(line)[0] for line in lines) + 16)
+    plate = pygame.Rect(art[0] + 8, art[1] + 8, plate_w, plate_h)
+    pygame.draw.rect(surface, PLATE, plate)
+    row = plate.y + 4
+    for line in lines:
+        surface.blit(font.render(line, True, GOLD), (plate.x + 8, row))
+        row += line_h
+
+
+def name_tab_rect(layout, state, font):
+    """Compact phone name tab, right-aligned for a right-side speaker."""
+    speaker = state.get("speaker") or "Chronicle"
+    body = layout["body"]
+    text_w = font.size(speaker)[0]
+    tab_w = min(body[2], text_w + 32)
+    tab_h = 32
+    if state.get("speaker_side") == "left":
+        x = body[0] + 12
+    else:
+        x = body[0] + body[2] - 12 - tab_w
+    y = body[1] - tab_h + 2
+    return (x, y, tab_w, tab_h)
+
+
 def _draw_name(surface, layout, state, font_loader):
-    x, y, w, h = layout["name"]
-    pygame.draw.rect(surface, PLATE, (x, y, w, h))
     font = font_loader(18)
-    speaker = "> " + (state.get("speaker") or "Chronicle")
-    surface.blit(font.render(speaker, True, GOLD), (x + 12, y + 12))
-    place = state.get("settlement") or ""
-    text = font.render(place, True, SECONDARY)
-    surface.blit(text, (x + w - text.get_width() - 12, y + 12))
+    tab = name_tab_rect(layout, state, font)
+    pygame.draw.rect(surface, PLATE, tab)
+    pygame.draw.rect(surface, GOLD, tab, 1)
+    speaker = state.get("speaker") or "Chronicle"
+    text = font.render(speaker, True, GOLD)
+    surface.blit(text, (tab[0] + 16, tab[1] + (tab[3] - text.get_height()) // 2))
 
 
 def _draw_body(surface, layout, state, font_loader):
@@ -122,6 +165,10 @@ def _draw_body(surface, layout, state, font_loader):
     body = " ".join(state.get("page_lines") or [])
     measured = _measure_wrap(font, body, w - 24)
     row = y + 8
+    counter = page_counter(state)
+    if counter:
+        surface.blit(font_loader(16).render(counter, True, SECONDARY), (x + 12, row))
+        row += 24
     for line in measured:
         if row + 22 > y + h:
             break
@@ -137,20 +184,16 @@ def _draw_facts(surface, layout, facts, font_loader):
     x, y, w, h = box
     pygame.draw.rect(surface, PLATE, (x, y, w, h), border_radius=6)
     font = font_loader(16)
-    coin = "+" if facts["coin_ok"] else "x"
-    rep = "+" if facts["reputation_ok"] else "x"
-    lines = [
-        f"{facts['name']} | Age {facts['age']} | {facts['trait']}",
-        facts.get("effect") or "",
-        f"{coin} Coin: have {facts['coin']} / need {facts['coin_need']}",
-        "  Met" if facts["coin_ok"] else f"  Not enough coin: need {facts['coin_short']} more",
-        f"{rep} Reputation: have {facts['reputation']} / need {facts['reputation_need']}",
-        "  Met" if facts["reputation_ok"] else f"  Not enough reputation: need {facts['reputation_short']} more",
-        "Marriage cannot be undone.",
-    ]
+    lines = []
+    for line in facts_lines(facts):
+        if line.startswith("─") or line == "COURT / MARRY":
+            continue
+        lines.extend(_measure_wrap(font, line, w - 16) if line else [""])
     row = y + 8
     for line in lines:
-        surface.blit(font.render(line[:42], True, MAIN), (x + 12, row))
+        if row + 18 > y + h:
+            break
+        surface.blit(font.render(line, True, MAIN), (x + 8, row))
         row += 20
 
 

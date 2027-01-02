@@ -25,6 +25,13 @@ from charter_and_cinders.slice.dialogue_art import (
     load_backdrop,
     load_portrait,
 )
+from charter_and_cinders.slice.dialogue_ui import (
+    BOX_WITH_REPLIES,
+    facts_lines,
+    name_tab_box,
+    page_counter,
+    top_bar_title,
+)
 from charter_and_cinders.slice.game import new_game, pick_settlement
 from charter_and_cinders.slice.save import (
     load_game,
@@ -420,6 +427,65 @@ def test_pending_heir_null_ends_line_without_children():
     game.pending_heir = None
     game.start_heir()
     assert game.line_ended is True
+
+
+def test_name_tab_is_compact_and_sits_on_the_box():
+    box = BOX_WITH_REPLIES
+    right = name_tab_box("Reeve", "right", box)
+    assert right[2] == len("Reeve") + 4
+    assert right[3] == 2
+    assert right[1] + right[3] - 1 == box[1]
+    assert right[0] + right[2] - 1 == 93
+    left = name_tab_box("Agnes", "left", box)
+    assert left[0] == 2
+    assert left[2] == len("Agnes") + 4
+    assert left[1] + left[3] - 1 == box[1]
+
+
+def test_page_counter_and_top_bar_wording():
+    assert page_counter({"page_index": 0, "page_count": 1}) == ""
+    assert page_counter({"page_index": 0, "page_count": 2}) == "Page 1 of 2"
+    title = top_bar_title({"settlement": "Elmingstead", "location": "Town square"})
+    assert title == "[DIALOGUE] Elmingstead - Town square"
+    assert "History" not in title
+    assert "Skip seen" not in title
+
+
+def test_marriage_facts_use_one_line_requirements():
+    game = _house(36)
+    game.player["coin"] = 18
+    game.player["reputation"] = 6
+    facts = {
+        "name": "Agnes",
+        "age": 18,
+        "trait": "Strong",
+        "effect": "+carry weight, +1 fighting damage",
+        "coin": 18,
+        "coin_need": 14,
+        "coin_ok": True,
+        "coin_short": 0,
+        "reputation": 6,
+        "reputation_need": 5,
+        "reputation_ok": True,
+        "reputation_short": 0,
+        "after_coin": 4,
+        "hours": game.cfg["time"]["marry_hours"],
+        "ready": True,
+        "charming": False,
+    }
+    lines = facts_lines(facts)
+    assert "+ Coin: have 18 / need 14 - met" in lines
+    assert "+ Reputation: have 6 / need 5 - met" in lines
+    assert "The wedding takes 8 hours." in lines
+    assert "Marriage takes 8 hours." not in lines
+    short = dict(facts)
+    short.update({
+        "reputation": 3,
+        "reputation_ok": False,
+        "reputation_short": 2,
+        "ready": False,
+    })
+    assert "x Reputation: have 3 / need 5 - short by 2" in facts_lines(short)
 
 
 def test_phone_layouts_keep_touch_targets():

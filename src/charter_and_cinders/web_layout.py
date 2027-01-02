@@ -236,7 +236,8 @@ def dialogue_layout(width, height, insets=None, reply_count=0, marriage=False, u
     body_h = max(int(round(96 * scale)), reply_y - body_y)
     facts = None
     if marriage:
-        facts_h = min(int(round(180 * scale)), max(80, body_h // 2))
+        # Room for one-line requirements, the wedding time and the warning.
+        facts_h = min(int(round(220 * scale)), max(160, body_h - int(round(56 * scale))))
         facts = (pad, body_y + body_h - facts_h, inner_w, facts_h)
         body_h = max(40, body_h - facts_h - gap)
     header = _dialogue_header_buttons(pad, header_y, inner_w, button_h, gap, width)
