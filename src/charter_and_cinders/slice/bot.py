@@ -89,47 +89,47 @@ def _bot_act(game):
         game.use_bandage()
         return
 
+    food_price = game.buy_price(slice_config()["economy"]["food_price"])
+    can_shop = player["coin"] >= food_price or _has_goods(game)
+    # Turn back while there is still time to walk home and eat.
+    need_home = (
+        _food_hours_left(game) <= _hours_to_home(game) + 10
+        or hurt
+        or _pack_full(game)
+        or _ready_to_marry(game)
+        or (player["food"] == 0 and can_shop)
+        or (not player["married"] and player["reputation"] < game.marriage_reputation_needed() and _has_goods(game) and _pack_full(game))
+    )
+
     enemy = _nearest_enemy(game)
     if enemy is not None:
         dist = max(abs(enemy["x"] - player["x"]), abs(enemy["y"] - player["y"]))
         if dist <= 1:
-            # Flee low-HP fights. A healthy character may fight a wolf or bandit.
-            # The bot flees rather than gambling a life on a close fight.
+            # Flee rather than gambling a life on a close fight.
             game.flee()
             return
-        # Step aside only when hurt and an enemy is close, so gathering can continue.
-        if dist <= 2 and player["hp"] <= player["max_hp"] // 2:
-            _step_away(game, enemy)
-            return
-        if enemy["kind"] == "blighted_boar" and dist <= 3:
-            _step_away(game, enemy)
-            return
+        # A nearby boar must not trap a hungry bot outside the village.
+        going_home = need_home or player["food"] == 0 or player["hunger"] < 16
+        if not going_home:
+            # Step aside only when hurt and an enemy is close, so gathering can continue.
+            if dist <= 2 and player["hp"] <= player["max_hp"] // 2:
+                _step_away(game, enemy)
+                return
+            if enemy["kind"] == "blighted_boar" and dist <= 3:
+                _step_away(game, enemy)
+                return
 
-    food_price = game.buy_price(slice_config()["economy"]["food_price"])
-    can_shop = player["coin"] >= food_price or _has_goods(game)
-    low_food = player["food"] <= 1 and player["hunger"] < 40
-    # Keep gathering until the first sale, so reputation can rise toward marriage.
-    need_home = (
-        (hungry and player["food"] == 0 and can_shop)
-        or hurt
-        or _pack_full(game)
-        or _ready_to_marry(game)
-        or (player["married"] and not player["has_child"] and player["food"] == 0 and can_shop)
-        or (low_food and can_shop)
-        or (player["food"] == 0 and can_shop)
-        or (not player["married"] and player["reputation"] < game.marriage_reputation_needed() and _has_goods(game) and _pack_full(game))
-    )
     if need_home:
-        _step_toward_tile(game, game.local_map["home_x"], game.local_map["home_y"])
+        _step_toward_tile(game, game.local_map["home_x"], game.local_map["home_y"], hurry=True)
         return
 
-    node = _nearest_resource(game)
+    node = _nearest_reachable_resource(game)
     if node is not None:
         tx, ty = node
         if player["x"] == tx and player["y"] == ty:
             if _pack_full(game) or not game.gather():
                 # A full pack, or nothing left here: go home rather than stall.
-                _step_toward_tile(game, game.local_map["home_x"], game.local_map["home_y"])
+                _step_toward_tile(game, game.local_map["home_x"], game.local_map["home_y"], hurry=True)
         else:
             _step_toward_tile(game, tx, ty)
         return
@@ -146,12 +146,14 @@ def _bot_in_settlement(game, hungry, hurt):
     if player["hunger"] < slice_config()["hunger"]["food_restore"] and player["food"] > 0:
         game.eat()
         return
-    while player["food"] < 3 and game.buy("food"):
+    while player["food"] < 6 and game.buy("food"):
         return
     if player["food"] <= 0 or player["hunger"] < slice_config()["hunger"]["food_restore"]:
         if game.buy("food"):
             return
-    if hurt and player["food"] > 0 and player["hunger"] >= slice_config()["time"]["hours_per_day"] * slice_config()["hunger"]["drain_per_hour"]:
+    # Rest eats a ration first. Do not rest to heal while starving with no food.
+    day_drain = slice_config()["time"]["hours_per_day"] * slice_config()["hunger"]["drain_per_hour"]
+    if hurt and player["food"] > 0 and player["hunger"] + slice_config()["hunger"]["food_restore"] > day_drain:
         game.rest()
         return
     food_reserve = game.buy_price(slice_config()["economy"]["food_price"]) * 4
@@ -187,7 +189,19 @@ def _bot_in_settlement(game, hungry, hurt):
             return
         game.rest()
         return
-    if player["food"] < 3 and game.buy("food"):
+    if player["food"] < 6 and game.buy("food"):
+        return
+    # A fed parent can rest: the day passes, and rest eats one ration.
+    just_rested = bool(game.log) and "rest" in game.log[-1]
+    if (
+        player["has_child"]
+        and player["age"] >= 36
+        and player["food"] >= 2
+        and player["hunger"] >= 32
+        and player["hp"] == player["max_hp"]
+        and not just_rested
+    ):
+        game.rest()
         return
     game.leave_settlement()
     # Step off the home tile so the next gather trip can start.
@@ -214,15 +228,39 @@ def _pack_full(game):
     return room < min(weights[kind] for kind in slice_config()["resources"]) or room < 3
 
 
+def _hours_to_home(game):
+    return max(
+        abs(game.player["x"] - game.local_map["home_x"]),
+        abs(game.player["y"] - game.local_map["home_y"]),
+    )
+
+
+def _food_hours_left(game):
+    """Hunger left, plus meals in the pack, counted in hours."""
+    restore = slice_config()["hunger"]["food_restore"]
+    return game.player["hunger"] + game.player["food"] * restore
+
+
 def _nearest_resource(game):
+    return _nearest_reachable_resource(game, safe_only=False)
+
+
+def _nearest_reachable_resource(game, safe_only=True):
+    """Nearest resource the bot can reach and still walk home afterwards."""
     best = None
     best_dist = 10**9
     px, py = game.player["x"], game.player["y"]
+    home_x = game.local_map["home_x"]
+    home_y = game.local_map["home_y"]
+    budget = _food_hours_left(game) - 10
     for y, row in enumerate(game.local_map["resources"]):
         for x, node in enumerate(row):
             if node is None:
                 continue
             dist = abs(x - px) + abs(y - py)
+            trip = dist + max(abs(x - home_x), abs(y - home_y))
+            if safe_only and trip > budget:
+                continue
             if dist < best_dist:
                 best_dist = dist
                 best = (x, y)
@@ -266,9 +304,12 @@ def _step_off_home(game):
     game.wait()
 
 
-def _step_toward_tile(game, tx, ty):
+def _step_toward_tile(game, tx, ty, hurry=False):
     avoid_home = (tx, ty) != (game.local_map["home_x"], game.local_map["home_y"])
     path = _bfs(game, tx, ty, avoid_home=avoid_home)
+    if not path and hurry:
+        # A blocked safe route must not leave the bot waiting until it starves.
+        path = _bfs(game, tx, ty, avoid_home=avoid_home, avoid_enemies=False)
     if not path:
         game.wait()
         return
@@ -286,7 +327,7 @@ def _step_away(game, enemy):
     px, py = game.player["x"], game.player["y"]
     best = None
     best_dist = -1
-    for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (1, -1), (-1, 1), (1, 1)):
+    for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0)):
         nx, ny = px + dx, py + dy
         if not is_passable(game.local_map, nx, ny):
             continue
@@ -304,8 +345,8 @@ def _step_away(game, enemy):
     game.step(_dir_name(*best))
 
 
-def _bfs(game, tx, ty, avoid_home=False):
-    """Shortest walk from the player to (tx, ty), ignoring enemies."""
+def _bfs(game, tx, ty, avoid_home=False, avoid_enemies=True):
+    """Shortest walk from the player to (tx, ty)."""
     start = (game.player["x"], game.player["y"])
     goal = (tx, ty)
     home = (game.local_map["home_x"], game.local_map["home_y"])
@@ -323,7 +364,7 @@ def _bfs(game, tx, ty, avoid_home=False):
                 continue
             if not is_passable(game.local_map, nx, ny):
                 continue
-            if (nx, ny) != goal and _enemy_near(game, nx, ny):
+            if avoid_enemies and (nx, ny) != goal and _enemy_near(game, nx, ny):
                 continue
             came[(nx, ny)] = (x, y)
             if (nx, ny) == goal:
@@ -342,9 +383,9 @@ def _dir_name(dx, dy):
         (0, 1): "s",
         (-1, 0): "w",
         (1, 0): "e",
-        (-1, -1): "nw",
-        (1, -1): "ne",
-        (-1, 1): "sw",
-        (1, 1): "se",
     }
-    return names.get((dx, dy), "s")
+    if (dx, dy) in names:
+        return names[(dx, dy)]
+    if dx:
+        return "e" if dx > 0 else "w"
+    return "s" if dy > 0 else "n"

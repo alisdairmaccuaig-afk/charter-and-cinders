@@ -28,6 +28,7 @@ from charter_and_cinders.settlement_ui import (
     clip,
 )
 from charter_and_cinders.settlements import place_settlements, settlement_at
+from charter_and_cinders.slice import save as slice_save
 from charter_and_cinders.slice.data import slice_config, slice_story, trait_by_name
 from charter_and_cinders.slice.game import (
     SliceGame,
@@ -52,7 +53,7 @@ class SliceViewer:
         self.seed = seed
         self.world = world if world is not None else World(seed)
         self.settlements = settlements if settlements is not None else place_settlements(self.world)
-        self.settlement = pick_settlement(self.settlements, settlement)
+        self.settlement = pick_settlement(self.settlements, settlement, seed=self.seed)
         self.game = None
         self.screen = "start"
         self.house_name = ""
@@ -63,8 +64,13 @@ class SliceViewer:
         self.family_index = 0
         self.court_open = False
         self.court_index = 0
+        self.buy_open = False
+        self.buy_index = 0
+        self.confirm_quit = False
         self.message = "Name your house, then press Enter."
         self.save_data = load_game()
+        if self.save_data is None and slice_save.LAST_LOAD_WARNING:
+            self.message = "The autosave was unreadable. Start a new house."
         surnames = slice_story_surnames()
         self.house_name = surnames[0] if surnames else ""
 
@@ -86,7 +92,15 @@ class SliceViewer:
             self.message = "The saved settlement is missing. Start a new house."
             return
         self.settlement = site
-        self.game = SliceGame.from_dict(data, self.world, site)
+        try:
+            self.game = SliceGame.from_dict(data, self.world, site)
+        except (KeyError, TypeError, ValueError):
+            slice_save._quarantine_save(slice_save.default_save_path())
+            self.save_data = None
+            self.game = None
+            self.screen = "start"
+            self.message = "The autosave was unreadable. Start a new house."
+            return
         self.screen = self.game.screen
         self.message = "Loaded the saved house."
         if self.game.player and self.game.player["alive"]:
@@ -112,6 +126,8 @@ class SliceViewer:
             self._draw_map(console)
         if self.show_help:
             self._draw_help(console)
+        if self.confirm_quit:
+            self._draw_confirm_quit(console)
 
     def handle_key(self, key, keys):
         """Handle one key. Return False to leave the slice."""
@@ -119,6 +135,8 @@ class SliceViewer:
             if key in (keys.F1, keys.ESCAPE):
                 self.show_help = False
             return True
+        if self.confirm_quit:
+            return self._key_confirm_quit(key, keys)
         if key == keys.F1:
             self.show_help = True
             return True
@@ -218,8 +236,9 @@ class SliceViewer:
             if self.show_inventory:
                 self.show_inventory = False
                 return True
-            self._autosave()
-            return False
+            self.confirm_quit = True
+            self.message = "Quit to title? Autosave is kept. Y / N"
+            return True
         if key == keys.PERIOD:
             game.wait()
             self._after_action()
@@ -229,6 +248,8 @@ class SliceViewer:
         game = self.game
         if self.court_open:
             return self._key_court(key, keys)
+        if self.buy_open:
+            return self._key_buy(key, keys)
         if key == keys.ESCAPE:
             game.leave_settlement()
             self.screen = "map"
@@ -284,7 +305,9 @@ class SliceViewer:
         if choice == 0:
             game.sell_all()
         elif choice == 1:
-            game.buy("food")
+            self.buy_open = True
+            self.buy_index = 0
+            return
         elif choice == 2:
             game.rest()
         elif choice == 3:
@@ -303,9 +326,10 @@ class SliceViewer:
             return True
         if key in (keys.RETURN, keys.KP_ENTER, keys.ESCAPE):
             if self.game.line_ended:
+                kept = self.game.house_name or self.house_name
                 self.screen = "start"
                 self.game = None
-                self.house_name = ""
+                self.house_name = kept or (slice_story_surnames()[0] if slice_story_surnames() else "")
                 self.message = "Your line has ended. Name a new house."
                 audio.play_music("title")
                 return True
@@ -320,10 +344,7 @@ class SliceViewer:
     def _show_start_hints(self):
         if self.game is None:
             return
-        self.game.show_hint("move", "Hint: Move with arrows, WASD, numpad or vi keys.")
-        self.game.show_hint("gather", "Hint: Press G on a resource tile to gather.")
-        self.game.show_hint("home", "Hint: Walk into the settlement to sell, buy, rest and marry.")
-        self.game.show_hint("death", "Hint: If you die with a child, your heir continues the house.")
+        self.game.maybe_show_hints()
 
     def _open_court(self):
         game = self.game
@@ -368,13 +389,43 @@ class SliceViewer:
             return True
         return True
 
+    def _key_buy(self, key, keys):
+        game = self.game
+        items = ("food", "tool", "weapon", "bandage")
+        if key == keys.ESCAPE:
+            self.buy_open = False
+            return True
+        if key == keys.UP:
+            self.buy_index = (self.buy_index - 1) % len(items)
+            return True
+        if key == keys.DOWN:
+            self.buy_index = (self.buy_index + 1) % len(items)
+            return True
+        shortcuts = {keys.D: 0, keys.T: 1, keys.W: 2, keys.B: 3, keys.N1: 0, keys.N2: 1, keys.N3: 2, keys.N4: 3}
+        if key in shortcuts:
+            self.buy_index = shortcuts[key]
+            game.buy(items[self.buy_index])
+            self._after_action()
+            return True
+        if key in (keys.RETURN, keys.KP_ENTER):
+            game.buy(items[self.buy_index])
+            self._after_action()
+            return True
+        return True
+
+    def _key_confirm_quit(self, key, keys):
+        if key in (keys.Y, keys.RETURN, keys.KP_ENTER):
+            self.confirm_quit = False
+            self._autosave()
+            return False
+        self.confirm_quit = False
+        self.message = "Still playing. Autosave kept."
+        return True
+
     def _after_action(self):
         game = self.game
-        if game.gathered_count > 0:
-            game.show_hint("gather", "Hint: Press G on a resource tile to gather.")
-            game.show_hint("home", "Hint: Return home to sell goods and buy food.")
-        if game.player and not game.player["alive"]:
-            game.show_hint("death", "Hint: If you die with a child, your heir continues the house.")
+        if game.player and game.player["alive"]:
+            game.maybe_show_hints()
         if game.log:
             self.message = game.log[-1]
         self.screen = game.screen
@@ -462,6 +513,8 @@ class SliceViewer:
                     info = cfg["resources"][node["kind"]]
                     glyph = info["glyph"]
                     fg = tuple(info["colour"])
+                    if info.get("background"):
+                        bg = tuple(info["background"])
                 if x == local["home_x"] and y == local["home_y"]:
                     glyph = cfg["settlement_glyph"]
                     fg = tuple(cfg["settlement_colour"])
@@ -499,9 +552,13 @@ class SliceViewer:
             self._draw_panel(console)
         self._print_log(console, self.game.log)
         self._print_local_legend(console)
-        hints = "Move  G Gather  F Flee  bump Fight  Enter Home  I Pack  H Family  Esc Back"
+        hints = "Arrows/WASD/numpad Move  G Gather  F Flee  H Family  Esc Quit"
         if self.game.screen == "settlement":
             hints = "↑/↓ Choose  Enter Open  S Sell  Esc Leave  H Family  F1 Help"
+            if self.buy_open:
+                hints = "1-4 Buy item  Enter Buy  Esc Back"
+        if self.game.screen == "obituary" and self.game.line_ended:
+            hints = "Enter Start house  F5 Surname  H Family  Esc Back"
         console.print(1, FOOTER_ROW, clip(hints, WINDOW_COLUMNS - 2), fg=TEXT, bg=STATUS_BG)
 
     def _draw_frame(self, console, right, middle):
@@ -668,6 +725,8 @@ class SliceViewer:
         console.print(left + 2, top + 3, "Esc or Leave: back to the local map.", fg=MUTED, bg=(16, 14, 12))
         if self.court_open:
             self._draw_court(console)
+        if self.buy_open:
+            self._draw_buy(console)
 
     def _draw_court(self, console):
         candidates = self.game.court_candidates_ready()
@@ -680,6 +739,31 @@ class SliceViewer:
             line = f"{mark} {i + 1}  {person['name']}  {person['trait']}"
             console.print(left + 2, top + 4 + i, clip(line, width - 4), fg=TEXT, bg=(16, 14, 12))
         console.print(left + 2, top + 8, "1-3 or Enter to marry. Esc cancels.", fg=MUTED, bg=(16, 14, 12))
+
+    def _draw_buy(self, console):
+        game = self.game
+        prices = (
+            ("Food", game.buy_price(slice_config()["economy"]["food_price"])),
+            ("Better tool", game.buy_price(slice_config()["economy"]["tool_price"])),
+            ("Weapon", game.buy_price(slice_config()["economy"]["weapon_price"])),
+            ("Bandage", game.buy_price(slice_config()["economy"]["bandage_price"])),
+        )
+        left, top, width, height = 8, 10, 42, 12
+        console.draw_frame(left, top, width, height, fg=HEADING, bg=(16, 14, 12))
+        console.print(left + 2, top + 1, "BUY", fg=HEADING, bg=(16, 14, 12))
+        console.print(left + 2, top + 2, "Choose an item:", fg=TEXT, bg=(16, 14, 12))
+        for i, (name, price) in enumerate(prices):
+            mark = ">" if i == self.buy_index else " "
+            line = f"{mark} {i + 1}  {name}  {price} coin"
+            console.print(left + 2, top + 4 + i, clip(line, width - 4), fg=TEXT, bg=(16, 14, 12))
+        console.print(left + 2, top + 9, "1-4 or Enter to buy. Esc cancels.", fg=MUTED, bg=(16, 14, 12))
+
+    def _draw_confirm_quit(self, console):
+        left, top, width, height = 18, 20, 44, 6
+        console.draw_frame(left, top, width, height, fg=HEADING, bg=(16, 14, 12))
+        console.print(left + 2, top + 1, "Quit to the title?", fg=HEADING, bg=(16, 14, 12))
+        console.print(left + 2, top + 2, "The autosave is kept.", fg=TEXT, bg=(16, 14, 12))
+        console.print(left + 2, top + 3, "Y quit    N stay", fg=MUTED, bg=(16, 14, 12))
 
     def _draw_obituary(self, console):
         self._draw_obituary_panel(console)
@@ -723,7 +807,8 @@ class SliceViewer:
             ])
         else:
             heir = self.game.pending_heir or {}
-            gear = ", ".join(self.game.stored_gear) if self.game.stored_gear else "none"
+            items = heir.get("items") or {}
+            gear = inherited_item_text(items)
             lines = [
                 "SUCCESSION",
                 "────────────────────────────────────",
@@ -735,8 +820,7 @@ class SliceViewer:
                 "INHERITANCE",
                 f"Coin: {heir.get('coin', 0)} (50% of {obit.get('coin', 0)})",
                 "All items, carried and stored:",
-                f"  {gear}",
-                f"Coin: {heir.get('coin', 0)} (50% of {obit.get('coin', 0)})",
+                *(_wrap_panel(gear)),
                 f"Reputation: {heir.get('reputation', 0)} (50%)",
                 "Skills reset to base.",
                 f"+1 {heir.get('taught_skill', 'gathering')} from a parent",
@@ -793,7 +877,7 @@ class SliceViewer:
         if self.game.player and self.game.player["has_child"]:
             heir_line = f"Heir: {self.game.player['child_name']}"
         console.print(2, 42, heir_line, fg=TEXT)
-        console.print(2, 45, "↑/↓ Select    F / Esc Back", fg=MUTED)
+        console.print(2, 45, "↑/↓ Select    H / Esc Back", fg=MUTED)
 
         selected = people[self.family_index] if people else None
         lines = [
@@ -822,7 +906,7 @@ class SliceViewer:
         self._print_panel(console, lines)
         self._print_log(console, self.game.log)
         self._print_local_legend(console)
-        console.print(1, FOOTER_ROW, "↑/↓ Choose person  F / Esc Back  M Mute", fg=TEXT, bg=STATUS_BG)
+        console.print(1, FOOTER_ROW, "↑/↓ Choose person  H / Esc Back  M Mute", fg=TEXT, bg=STATUS_BG)
 
     def _print_panel(self, console, lines):
         console.draw_rect(PANEL_LEFT, 1, PANEL_WIDTH, MAP_HEIGHT, ord(" "), bg=PANEL_BG)
@@ -831,14 +915,14 @@ class SliceViewer:
             console.print(PANEL_LEFT, 1 + i, clip(str(line), PANEL_WIDTH), fg=colour, bg=PANEL_BG)
 
     def _print_log(self, console, entries):
-        console.print(1, LOG_TOP, "MESSAGE LOG  [L]", fg=HEADING, bg=PANEL_BG)
+        console.print(1, LOG_TOP, "MESSAGE LOG", fg=HEADING, bg=PANEL_BG)
         shown = list(entries)[-4:]
         for i, line in enumerate(shown):
             colour = (255, 180, 120) if str(line).startswith("!") else TEXT
             console.print(1, LOG_TOP + 1 + i, clip(str(line), 56), fg=colour, bg=PANEL_BG)
 
     def _print_legend(self, console, title, lines):
-        console.print(PANEL_LEFT, LOG_TOP, clip(f"LEGEND: {title}                 [F2]", PANEL_WIDTH), fg=HEADING, bg=PANEL_BG)
+        console.print(PANEL_LEFT, LOG_TOP, clip(f"LEGEND: {title}", PANEL_WIDTH), fg=HEADING, bg=PANEL_BG)
         for i, line in enumerate(lines[:4]):
             console.print(PANEL_LEFT, LOG_TOP + 1 + i, clip(line, PANEL_WIDTH), fg=TEXT, bg=PANEL_BG)
 
@@ -888,7 +972,7 @@ class SliceViewer:
         lines = [
             "SLICE HELP  [F1]",
             "",
-            "Arrows / numpad / vi keys   move",
+            "Arrows / WASD / numpad      move",
             "G                           gather",
             "Bump an enemy               attack",
             "Enter                       settlement menu",
@@ -963,12 +1047,11 @@ def run_slice(seed=42, settlement=None, world=None, settlements=None,
 
 
 def _direction_for_key(key, keys):
+    """Map movement keys. Vi keys are unused: H is Family and L is unused."""
     mapping = {
         keys.UP: "n", keys.DOWN: "s", keys.LEFT: "w", keys.RIGHT: "e",
+        keys.W: "n", keys.S: "s", keys.A: "w", keys.D: "e",
         keys.KP_8: "n", keys.KP_2: "s", keys.KP_4: "w", keys.KP_6: "e",
-        keys.KP_7: "nw", keys.KP_9: "ne", keys.KP_1: "sw", keys.KP_3: "se",
-        keys.H: "w", keys.J: "s", keys.K: "n", keys.L: "e",
-        keys.Y: "nw", keys.U: "ne", keys.B: "sw", keys.N: "se",
     }
     return mapping.get(key)
 
@@ -1016,6 +1099,48 @@ def _print_wrapped(console, x, y, text, width, bg=None):
             console.print(x, row, line, fg=TEXT)
         else:
             console.print(x, row, line, fg=TEXT, bg=bg)
+
+
+def inherited_item_text(items):
+    """Name every inherited stack, with counts, for the succession panel."""
+    items = items or {}
+    inventory = items.get("inventory") or {}
+    parts = []
+    for kind, info in slice_config()["resources"].items():
+        count = int(inventory.get(kind, 0))
+        if count:
+            parts.append(f"{count} {info['name'].lower()}")
+    food = int(items.get("food", 0))
+    if food:
+        parts.append(f"{food} food")
+    bandages = int(items.get("bandages", 0))
+    if bandages == 1:
+        parts.append("bandage")
+    elif bandages > 1:
+        parts.append(f"{bandages} bandages")
+    if items.get("has_tool"):
+        parts.append("tool")
+    if items.get("has_weapon"):
+        parts.append("weapon")
+    return ", ".join(parts) if parts else "none"
+
+
+def _wrap_panel(text):
+    """Split a long panel line so the 36-cell column does not clip it."""
+    words = str(text).split()
+    lines = []
+    current = ""
+    for word in words:
+        trial = word if not current else current + " " + word
+        if len(trial) > PANEL_WIDTH:
+            if current:
+                lines.append(current)
+            current = word
+        else:
+            current = trial
+    if current:
+        lines.append(current)
+    return lines or ["none"]
 
 
 def slice_story_surnames():

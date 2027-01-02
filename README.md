@@ -252,7 +252,7 @@ Name your house, then:
 
 | Key | Action |
 | --- | --- |
-| Arrow keys, numpad or vi keys (`h j k l y u b n`) | Move |
+| Arrow keys, WASD or numpad | Move one tile, up, down, left or right |
 | G | Gather from the tile underfoot |
 | Walk into an enemy | Attack |
 | F | Flee from adjacent enemies |
@@ -260,13 +260,13 @@ Name your house, then:
 | I | Inventory |
 | H | Family tree |
 | E | Eat food |
-| Esc | Leave a menu, or leave the slice |
+| Esc | Leave a menu, or ask before leaving the slice |
 
 A life stays on the local map. There is no region or world browsing during a life.
 
-In the village: **S** sell, **D** food, **T** better tool, **W** weapon, **B** bandage, **R** rest, **C** court. If more than one candidate is available, choose with **1**, **2** or **3**.
+In the village: **S** sell, **D** food, **T** better tool, **W** weapon, **B** bandage, **R** rest, **C** court. Choosing **Buy** and pressing Enter opens the four shop items. If more than one candidate is available, choose with **1**, **2** or **3**. On the local map, **Esc** asks before quitting; the autosave is kept.
 
-Hunger is shown as a 20-segment meter. The internal scale stays 0 to 48. At 0 the panel shows **Starving** and HP falls each turn. Buy food, or you will starve. Reputation comes from selling, from killing bandits and blighted boars, and from the first sale of each resource. Resting gives no reputation. Marriage needs coin and reputation. A child arrives one season after the wedding. When you die, the obituary lists what the heir receives: all items, half the coin, half the reputation, skills reset, and +1 in the parent's highest skill. With no child, the line ends.
+Hunger is shown as a 20-segment meter. The internal scale stays 0 to 48. At 0 the panel shows **Starving** and HP falls each turn. Buy food, or you will starve. Rest is never blocked. Resting eats one food ration if you have one. If hunger is still 0, rest does not heal and that day's starvation damage still applies. Reputation comes from selling, from killing bandits and blighted boars, and from the first sale of each resource. Resting gives no reputation. Marriage needs coin and reputation. A child arrives one season after the wedding. When you die, the obituary lists what the heir receives: all items, half the coin, half the reputation, skills reset, and +1 in the parent's highest skill. With no child, the line ends.
 
 Every tunable number lives in `src/charter_and_cinders/data/slice.json`. Story text lives in `slice_story.json`:
 

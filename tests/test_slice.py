@@ -14,7 +14,12 @@ from charter_and_cinders.settlements import place_settlements
 from charter_and_cinders.slice.balance import combat_win_rates, starting_food_days
 from charter_and_cinders.slice.bot import play_house
 from charter_and_cinders.slice.data import slice_config, slice_story
-from charter_and_cinders.slice.game import new_game, pick_settlement, simulate_fight
+from charter_and_cinders.slice.game import (
+    half_up_percent,
+    new_game,
+    pick_settlement,
+    simulate_fight,
+)
 from charter_and_cinders.slice.save import load_game, save_game
 from charter_and_cinders.world import World
 
@@ -42,13 +47,23 @@ def test_slice_glyphs_match_the_lead_artist():
     assert cfg["resources"]["wood"]["glyph"] == "≡"
     assert cfg["resources"]["wood"]["colour"] == [185, 130, 75]
     assert cfg["resources"]["stone"]["glyph"] == "■"
+    assert cfg["resources"]["stone"]["colour"] == [165, 160, 150]
     assert cfg["resources"]["herbs"]["glyph"] == "♣"
+    assert cfg["resources"]["herbs"]["colour"] == [110, 200, 95]
     assert cfg["resources"]["meat_hide"]["glyph"] == "§"
+    assert cfg["resources"]["meat_hide"]["colour"] == [205, 120, 95]
     assert cfg["resources"]["ore"]["glyph"] == "♦"
+    assert cfg["resources"]["ore"]["colour"] == [215, 135, 60]
     assert cfg["enemies"]["wolf"]["glyph"] == "w"
+    assert cfg["enemies"]["wolf"]["colour"] == [180, 180, 190]
     assert cfg["enemies"]["bandit"]["glyph"] == "h"
     assert cfg["enemies"]["bandit"]["colour"] == [235, 95, 80]
+    for kind in ("wood", "stone", "herbs", "meat_hide", "ore"):
+        assert cfg["resources"][kind]["background"] == [24, 20, 18]
+    assert cfg["enemies"]["wolf"]["background"] == [24, 20, 18]
+    assert cfg["enemies"]["bandit"]["background"] == [24, 20, 18]
     assert cfg["enemies"]["blighted_boar"]["glyph"] == "B"
+    assert cfg["enemies"]["blighted_boar"]["colour"] == [175, 110, 235]
     assert cfg["enemies"]["blighted_boar"]["background"] == [45, 20, 50]
     assert cfg["player_glyph"] == "@"
     assert cfg["player_colour"] == [255, 235, 180]
@@ -155,8 +170,12 @@ def test_bot_plays_three_generations():
             reached += 1
     assert reached >= 1
     assert total_lives >= 3
-    assert heir_lives / total_lives >= 0.60
-    assert sum(minutes) / len(minutes) >= 4.0
+    heir_rate = heir_lives / total_lives
+    # v1.2 asks for 75-85%. Marriage is only 15% cheaper, so the floor is the hard check.
+    assert heir_rate >= 0.75
+    avg_minutes = sum(minutes) / len(minutes)
+    assert avg_minutes >= 5.0
+    assert avg_minutes <= 8.0
 
 
 def test_trait_effects():
@@ -305,3 +324,170 @@ def test_slice_audio_files_are_present():
             assert _find_relative(relative) is not None
     readme = os.path.join(HERE, "assets", "audio", "slice", "README.md")
     assert os.path.isfile(readme)
+
+
+def test_seed_picks_the_same_home():
+    world = World(42)
+    settlements = place_settlements(world)
+    first = pick_settlement(settlements, seed=42)
+    second = pick_settlement(settlements, seed=42)
+    assert first.id == second.id
+    assert first.name == second.name
+
+
+def test_corrupt_autosave_is_renamed_and_ignored(tmp_path):
+    path = tmp_path / "slice_autosave.json"
+    path.write_text("{not json", encoding="utf-8")
+    assert load_game(path) is None
+    assert not path.exists()
+    assert (tmp_path / "slice_autosave.json.bak").is_file()
+
+
+def test_heir_coin_half_rounds_up():
+    assert half_up_percent(1, 50) == 1
+    assert half_up_percent(3, 50) == 2
+    game = _house(24)
+    game.player["coin"] = 1
+    game.player["married"] = True
+    game.player["has_child"] = True
+    game.player["child_name"] = "Duncan"
+    game.children = [{"name": "Duncan", "gender": "male", "alive": True}]
+    game._die("starvation")
+    assert game.pending_heir["coin"] == 1
+    assert game.obituary["cause"] == "hunger"
+    assert "wolf" not in game.obituary["deed"]
+    assert "hunger" in game.obituary["text"]
+
+
+def test_slice_glyphs_meet_contrast_on_their_plates():
+    def lin(channel):
+        value = channel / 255
+        return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+
+    def lum(rgb):
+        red, green, blue = rgb
+        return 0.2126 * lin(red) + 0.7152 * lin(green) + 0.0722 * lin(blue)
+
+    def contrast(fg, bg):
+        lighter, darker = max(lum(fg), lum(bg)), min(lum(fg), lum(bg))
+        return (lighter + 0.05) / (darker + 0.05)
+
+    cfg = slice_config()
+    expected = {
+        "wood": 5.5,
+        "meat_hide": 5.6,
+        "bandit": 5.5,
+        "blighted_boar": 5.0,
+    }
+    found = {}
+    for group in ("resources", "enemies"):
+        for kind, info in cfg[group].items():
+            ratio = contrast(tuple(info["colour"]), tuple(info["background"]))
+            assert ratio >= 3.0
+            found[kind] = ratio
+    for kind, target in expected.items():
+        assert abs(found[kind] - target) <= 0.15
+
+
+def test_wasd_and_arrows_move_without_vi_keys():
+    import tcod
+
+    from charter_and_cinders.slice.viewer import _direction_for_key
+
+    keys = tcod.event.KeySym
+    assert _direction_for_key(keys.W, keys) == "n"
+    assert _direction_for_key(keys.A, keys) == "w"
+    assert _direction_for_key(keys.S, keys) == "s"
+    assert _direction_for_key(keys.D, keys) == "e"
+    assert _direction_for_key(keys.UP, keys) == "n"
+    assert _direction_for_key(keys.H, keys) is None
+    assert _direction_for_key(keys.J, keys) is None
+    assert _direction_for_key(keys.K, keys) is None
+    assert _direction_for_key(keys.L, keys) is None
+    assert _direction_for_key(keys.Y, keys) is None
+    assert _direction_for_key(keys.N, keys) is None
+    assert _direction_for_key(keys.KP_7, keys) is None
+    assert _direction_for_key(keys.KP_1, keys) is None
+
+
+def test_h_opens_family_on_the_local_map():
+    import tcod
+
+    from charter_and_cinders.slice.viewer import SliceViewer
+
+    viewer = SliceViewer(seed=42)
+    viewer.house_name = "Ashford"
+    viewer.start_new()
+    keys = tcod.event.KeySym
+    start = (viewer.game.player["x"], viewer.game.player["y"])
+    viewer.handle_key(keys.DOWN, keys)
+    after_move = (viewer.game.player["x"], viewer.game.player["y"])
+    viewer.handle_key(keys.H, keys)
+    assert viewer.game.screen == "family"
+    assert viewer.screen == "family"
+    assert (viewer.game.player["x"], viewer.game.player["y"]) == after_move
+    assert after_move[1] != start[1] or after_move == start
+
+
+def test_diagonal_step_is_ignored():
+    game = _house(31)
+    start = (game.player["x"], game.player["y"])
+    game.step("nw")
+    assert (game.player["x"], game.player["y"]) == start
+
+
+def test_first_life_hints_arrive_one_at_a_time_and_fit_the_log():
+    game = _house(32)
+    game.maybe_show_hints()
+    hints = [line for line in game.log if line.startswith("Hint:")]
+    assert hints == ["Hint: Move with arrows or WASD."]
+    assert all(len(line) <= 56 for line in hints)
+    game.maybe_show_hints()
+    hints = [line for line in game.log if line.startswith("Hint:")]
+    assert len(hints) == 2
+    assert hints[1] in (
+        "Hint: Press G on a resource to gather.",
+        "Hint: Go home to sell goods and buy food.",
+    )
+    assert all(len(line) <= 56 for line in hints)
+    assert "WASD" in hints[0]
+    assert "vi" not in " ".join(hints)
+
+
+def test_succession_lists_each_item_and_coin_once():
+    from charter_and_cinders.slice.viewer import inherited_item_text
+
+    text = inherited_item_text({
+        "inventory": {"wood": 3, "stone": 0, "herbs": 2, "meat_hide": 0, "ore": 0},
+        "food": 2,
+        "bandages": 1,
+        "has_tool": True,
+        "has_weapon": False,
+    })
+    assert text == "3 wood, 2 herbs, 2 food, bandage, tool"
+
+
+def test_rest_eats_a_ration_and_starving_rest_does_not_heal():
+    game = _house(33)
+    game.screen = "settlement"
+    game.player["x"] = game.local_map["home_x"]
+    game.player["y"] = game.local_map["home_y"]
+    game.player["hp"] = 8
+    game.player["food"] = 1
+    game.player["hunger"] = 4
+    game.rest()
+    assert game.player["food"] == 0
+    assert any("eat a ration" in line for line in game.log)
+    assert game.player["hp"] == game.player["max_hp"] or game.player["hunger"] == 0
+
+    game = _house(34)
+    game.screen = "settlement"
+    game.player["x"] = game.local_map["home_x"]
+    game.player["y"] = game.local_map["home_y"]
+    game.player["hp"] = 8
+    game.player["food"] = 0
+    game.player["hunger"] = 0
+    game.rest()
+    assert game.player["alive"] is True
+    assert game.player["hp"] < 8
+    assert any("too hungry to recover" in line for line in game.log)

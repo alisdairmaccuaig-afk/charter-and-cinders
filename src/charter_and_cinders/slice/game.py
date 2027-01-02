@@ -10,16 +10,12 @@ from charter_and_cinders.slice.data import slice_config, slice_story, trait_rule
 from charter_and_cinders.slice.mapgen import generate_local_map, is_passable
 from charter_and_cinders.world import TERRAIN_TYPES
 
-# Eight walking directions: arrows, numpad and vi keys all end up here.
+# Four walking directions: arrows, WASD and the numpad all end up here.
 DIRECTIONS = {
     "n": (0, -1),
     "s": (0, 1),
     "w": (-1, 0),
     "e": (1, 0),
-    "nw": (-1, -1),
-    "ne": (1, -1),
-    "sw": (-1, 1),
-    "se": (1, 1),
 }
 
 
@@ -38,15 +34,21 @@ def valid_settlements(settlements):
     return [s for s in settlements if s.tier in tiers]
 
 
-def pick_settlement(settlements, chosen=None, rng=None):
-    """Use `chosen` when it is a hamlet or village, otherwise pick at random."""
+def pick_settlement(settlements, chosen=None, rng=None, seed=None):
+    """Use `chosen` when it is a hamlet or village, otherwise pick from the seed."""
     options = valid_settlements(settlements)
     if not options:
         raise ValueError("This world has no hamlet or village to play in.")
     if chosen is not None and chosen.tier in slice_config()["playable_tiers"]:
         return chosen
-    rng = rng or random.Random()
+    if rng is None:
+        rng = random.Random(seed) if seed is not None else random.Random()
     return rng.choice(options)
+
+
+def half_up_percent(amount, percent):
+    """Take a percentage and round halves up. 1 coin at 50% becomes 1."""
+    return (int(amount) * int(percent) + 50) // 100
 
 
 class SliceGame:
@@ -221,7 +223,8 @@ class SliceGame:
         self.obituary = None
         self.line_ended = False
         self.seen_enemies = set()
-        self.add_log(f"{name} of House {self.house_name} begins a life at {self.settlement.name}.")
+        if parent is None:
+            self.add_log(f"{name} of House {self.house_name} begins a life at {self.settlement.name}.")
         if trait:
             self.add_log(f"Trait: {trait}.")
 
@@ -392,8 +395,10 @@ class SliceGame:
     # -- actions ------------------------------------------------------------
 
     def step(self, direction):
-        """Walk, bump-attack, or try to flee. `direction` is n/s/e/w or a diagonal."""
+        """Walk or bump-attack. `direction` is n, s, e or w."""
         if not self._can_act():
+            return
+        if direction not in DIRECTIONS:
             return
         dx, dy = DIRECTIONS[direction]
         nx = self.player["x"] + dx
@@ -638,11 +643,25 @@ class SliceGame:
         return True
 
     def rest(self):
-        """Sleep at home: restore HP and pass a day."""
+        """Sleep at home. Eat one ration first if the pack has one.
+
+        Rest is never blocked. If hunger is still 0 afterwards, the night
+        does not heal and the day's starvation damage still applies.
+        """
         if self.screen != "settlement" or not self.player["alive"]:
             return False
-        self.player["hp"] = self.player["max_hp"]
-        self.add_log("You rest until the next day.")
+        if self.player["food"] > 0:
+            self.player["food"] -= 1
+            restore = self.cfg["hunger"]["food_restore"]
+            cap = self.cfg["player"]["max_hunger"]
+            self.player["hunger"] = min(cap, self.player["hunger"] + restore)
+            self.starving_logged = False
+            self.add_log("You eat a ration, then rest.")
+        if self.player["hunger"] <= self.cfg["hunger"]["starve_at"]:
+            self.add_log("You are too hungry to recover.")
+        else:
+            self.player["hp"] = self.player["max_hp"]
+            self.add_log("You rest until the next day.")
         self.actions += 1
         self.pass_hours(self.cfg["time"]["rest_hours"])
         return True
@@ -874,7 +893,7 @@ class SliceGame:
         self._store_gear_from_player()
         heir_child = self._eldest_living_child()
         heir_ready = heir_child is not None
-        deed = self._best_deed()
+        deed = self._best_deed(cause)
         cause_text = self.story["causes"].get(cause, cause)
         heir_name = heir_child["name"] if heir_ready else ""
         templates = self.story["obituaries"]
@@ -919,8 +938,8 @@ class SliceGame:
             "has_heir": heir_ready,
         }
         if heir_ready:
-            inherit = (self.player["coin"] * self.cfg["succession"]["inherit_coin_percent"]) // 100
-            inherit_rep = (self.player["reputation"] * self.cfg["succession"]["inherit_reputation_percent"]) // 100
+            inherit = half_up_percent(self.player["coin"], self.cfg["succession"]["inherit_coin_percent"])
+            inherit_rep = half_up_percent(self.player["reputation"], self.cfg["succession"]["inherit_reputation_percent"])
             trait = self._inherit_trait()
             taught = self._highest_skill()
             self.pending_heir = {
@@ -992,6 +1011,38 @@ class SliceGame:
         self.hints_shown.append(key)
         self.add_log(text)
 
+    def maybe_show_hints(self):
+        """Show at most one first-life hint, at the moment it becomes useful."""
+        if self.generation != 1 or self.player is None:
+            return
+        if "move" not in self.hints_shown:
+            self.show_hint("move", "Hint: Move with arrows or WASD.")
+            return
+        if "gather" not in self.hints_shown and self._resource_in_sight():
+            self.show_hint("gather", "Hint: Press G on a resource to gather.")
+            return
+        home_dist = max(
+            abs(self.player["x"] - self.local_map["home_x"]),
+            abs(self.player["y"] - self.local_map["home_y"]),
+        )
+        low_food = self.player["hunger"] < self.cfg["hunger"]["food_restore"]
+        if "home" not in self.hints_shown and (low_food or home_dist <= 4):
+            self.show_hint("home", "Hint: Go home to sell goods and buy food.")
+            return
+        if "hurt" not in self.hints_shown and self.player["hp"] <= self.player["max_hp"] // 2:
+            self.show_hint("hurt", "Hint: Press F to flee. H opens Family.")
+
+    def _resource_in_sight(self):
+        radius = self.sight_radius()
+        px, py = self.player["x"], self.player["y"]
+        for y, row in enumerate(self.local_map["resources"]):
+            for x, node in enumerate(row):
+                if node is None:
+                    continue
+                if max(abs(x - px), abs(y - py)) <= radius:
+                    return True
+        return False
+
     def _store_gear_from_player(self):
         gear = []
         if self.player["has_tool"]:
@@ -1002,14 +1053,26 @@ class SliceGame:
             gear.append("bandage")
         self.stored_gear = gear
 
-    def _best_deed(self):
+    def _best_deed(self, cause=None):
         if self.player["deeds"]:
             # Prefer a named deed over the fallback list.
             for deed in self.player["deeds"]:
                 if "blighted" in deed or "marrying" in deed or "selling" in deed:
                     return deed
             return self.player["deeds"][-1]
-        return self.rng.choice(self.story["deeds_fallback"])
+        # Fallback deeds must not sound like a different cause of death.
+        blocked = {
+            "wolf": ("wolf",),
+            "bandit": ("bandit",),
+            "blighted_boar": ("boar", "blight"),
+            "starvation": ("wolf", "bandit", "boar"),
+            "old_age": (),
+        }.get(cause, ())
+        safe = [
+            deed for deed in self.story["deeds_fallback"]
+            if not any(word in deed for word in blocked)
+        ]
+        return self.rng.choice(safe or self.story["deeds_fallback"])
 
     def _inherit_trait(self):
         """Pick one parent trait, or a fresh trait 20% of the time."""
@@ -1134,9 +1197,12 @@ def simulate_fight(enemy_kind, seed, trait=None):
 
 
 def _step_toward(x, y, tx, ty):
-    dx = 0 if tx == x else (1 if tx > x else -1)
-    dy = 0 if ty == y else (1 if ty > y else -1)
-    return x + dx, y + dy
+    """One 4-direction step toward the target."""
+    if tx != x and (ty == y or abs(tx - x) >= abs(ty - y)):
+        return x + (1 if tx > x else -1), y
+    if ty != y:
+        return x, y + (1 if ty > y else -1)
+    return x, y
 
 
 def _rng_to_json(state):

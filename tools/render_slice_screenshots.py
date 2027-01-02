@@ -55,6 +55,11 @@ def main():
     game.player["has_child"] = True
     game.player["child_name"] = "Duncan"
     game.player["coin"] = 24
+    game.player["inventory"]["wood"] = 3
+    game.player["inventory"]["herbs"] = 2
+    game.player["food"] = 2
+    game.player["has_tool"] = True
+    game.player["bandages"] = 1
     game._die("old_age")
     viewer.screen = "obituary"
     viewer.draw(console)

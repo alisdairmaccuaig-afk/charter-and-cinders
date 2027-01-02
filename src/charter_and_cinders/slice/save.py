@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 
 SAVE_NAME = "slice_autosave.json"
+LAST_LOAD_WARNING = None
 
 
 def default_save_path():
@@ -24,11 +25,40 @@ def save_game(state, path=None):
 
 
 def load_game(path=None):
-    """Read the autosave slot, or return None if there is no save."""
+    """Read the autosave slot, or return None if there is no usable save.
+
+    A corrupt or unreadable file is renamed to .bak so the next launch
+    can start a new house instead of crashing.
+    """
+    global LAST_LOAD_WARNING
+    LAST_LOAD_WARNING = None
     path = Path(path) if path is not None else default_save_path()
     if not path.is_file():
         return None
-    return json.loads(path.read_text(encoding="utf-8"))
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        _quarantine_save(path)
+        return None
+    needed = ("player", "local_map", "rng_state", "house_name")
+    if not isinstance(data, dict) or any(key not in data for key in needed):
+        _quarantine_save(path)
+        return None
+    return data
+
+
+def _quarantine_save(path):
+    """Move a bad autosave aside and leave a warning for the start screen."""
+    backup = path.with_suffix(path.suffix + ".bak")
+    try:
+        if backup.exists():
+            backup.unlink()
+        path.replace(backup)
+    except OSError:
+        pass
+    global LAST_LOAD_WARNING
+    LAST_LOAD_WARNING = f"Warning: the slice autosave was unreadable and was renamed to {backup.name}."
+    print(LAST_LOAD_WARNING)
 
 
 def clear_save(path=None):

@@ -99,7 +99,7 @@
     "sell_deed_count": 50
   },
   "marriage": {
-    "coin_cost": 11,
+    "coin_cost": 14,
     "reputation_needed": 5,
     "child_delay_seasons": 1,
     "candidate_count": 3
@@ -149,18 +149,18 @@
     "blighted_boar": 1
   },
   "resources": {
-    "wood": {"name": "Wood", "glyph": "≡", "colour": [185, 130, 75]},
-    "stone": {"name": "Stone", "glyph": "■", "colour": [165, 160, 150]},
-    "herbs": {"name": "Herbs", "glyph": "♣", "colour": [110, 200, 95]},
-    "meat_hide": {"name": "Meat/Hide", "glyph": "§", "colour": [205, 120, 95]},
-    "ore": {"name": "Ore", "glyph": "♦", "colour": [215, 135, 60]}
+    "wood": {"name": "Wood", "glyph": "≡", "colour": [185, 130, 75], "background": [24, 20, 18]},
+    "stone": {"name": "Stone", "glyph": "■", "colour": [165, 160, 150], "background": [24, 20, 18]},
+    "herbs": {"name": "Herbs", "glyph": "♣", "colour": [110, 200, 95], "background": [24, 20, 18]},
+    "meat_hide": {"name": "Meat/Hide", "glyph": "§", "colour": [205, 120, 95], "background": [24, 20, 18]},
+    "ore": {"name": "Ore", "glyph": "♦", "colour": [215, 135, 60], "background": [24, 20, 18]}
   },
   "enemies": {
     "wolf": {
       "name": "Wolf",
       "glyph": "w",
       "colour": [180, 180, 190],
-      "background": null,
+      "background": [24, 20, 18],
       "hp": 12,
       "damage": 5,
       "speed": 2,
@@ -171,7 +171,7 @@
       "name": "Bandit",
       "glyph": "h",
       "colour": [235, 95, 80],
-      "background": null,
+      "background": [24, 20, 18],
       "hp": 12,
       "damage": 6,
       "speed": 1,
@@ -211,8 +211,10 @@
     "bot_runs": 8,
     "bot_max_generations": 4,
     "bot_max_actions_per_life": 4000,
-    "heir_life_percent": 60,
-    "min_life_minutes": 4,
+    "heir_life_percent": 75,
+    "heir_life_percent_max": 85,
+    "min_life_minutes": 5,
+    "max_life_minutes": 8,
     "balance_seeds": [42, 7, 3, 1, 11]
   }
 }

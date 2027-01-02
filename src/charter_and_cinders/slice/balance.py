@@ -109,11 +109,18 @@ def format_report(seed=42):
     lines.append("")
     lines.append("Several seeds:")
     for seed_value, result in multi_seed_balance(runs=4):
+        causes = ", ".join(
+            f"{cause} {result['causes'][cause]}"
+            for cause in ("wolf", "bandit", "blighted_boar", "starvation", "old_age", "still alive")
+            if cause in result["causes"]
+        )
         lines.append(
             f"  Seed {seed_value}: heir {result['heir_percent']:.0f}%, "
             f"{result['avg_minutes']:.1f} min, "
             f"3+ generations {result['houses_reaching_3']} / {result['runs']}"
         )
+        if causes:
+            lines.append(f"    deaths: {causes}")
     return "\n".join(lines)
 
 

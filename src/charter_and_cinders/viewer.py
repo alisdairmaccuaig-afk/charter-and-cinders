@@ -911,7 +911,7 @@ def run_viewer(seed=0, max_frames=None, keys_for_test=None):
             from charter_and_cinders.slice.viewer import run_slice
             chosen = viewer.settlement_for_slice()
             try:
-                site = pick_settlement(viewer.sim.settlements, chosen)
+                site = pick_settlement(viewer.sim.settlements, chosen, seed=viewer.world.seed)
             except ValueError as exc:
                 viewer.add_log(str(exc), warning=True)
                 continue
