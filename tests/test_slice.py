@@ -102,6 +102,9 @@ def test_succession_inherits_half_coin_gear_and_legacy():
     assert game.player["has_tool"] is True
     assert game.player["has_weapon"] is True
     assert game.player["trait"] in ("Strong", "Hardy") or game.player["trait"]
+    assert game.player["age"] == 16
+    assert game.screen == "map"
+    assert game.at_home()
 
 
 def test_line_ends_without_a_child():
@@ -137,6 +140,7 @@ def test_bot_plays_three_generations():
     reached = 0
     heir_lives = 0
     total_lives = 0
+    minutes = []
     for seed in (3, 42, 7, 1, 11):
         game = _house(seed)
         report = play_house(game, generations=4)
@@ -144,14 +148,15 @@ def test_bot_plays_three_generations():
         for life in report["lives"]:
             assert life["turns"] >= 0
             assert life["minutes"] >= 0
+            minutes.append(life["minutes"])
         total_lives += len(report["lives"])
         heir_lives += report["heirs"]
         if report["family_size"] >= 3:
             reached += 1
     assert reached >= 1
     assert total_lives >= 3
-    # The simple bot is not a perfect player; some lives still end early.
-    assert heir_lives >= 1
+    assert heir_lives / total_lives >= 0.60
+    assert sum(minutes) / len(minutes) >= 4.0
 
 
 def test_trait_effects():
@@ -225,6 +230,69 @@ def test_inheritance_trait_probabilities():
     # 20% fresh, with a wide band so a fixed seed run stays stable.
     assert 12 <= fresh_percent <= 28
     assert counts["parent"] > counts["fresh"]
+
+
+def test_heir_inherits_items_reputation_and_taught_skill():
+    game = _house(21)
+    game.player["coin"] = 40
+    game.player["reputation"] = 10
+    game.player["inventory"]["ore"] = 3
+    game.player["food"] = 2
+    game.player["bandages"] = 1
+    game.player["has_tool"] = True
+    game.player["has_weapon"] = True
+    game.player["gathering"] = 4
+    game.player["fighting"] = 2
+    game.player["married"] = True
+    game.player["spouse_trait"] = "Hardy"
+    game.player["has_child"] = True
+    game.player["child_name"] = "Duncan"
+    game.player["child_gender"] = "male"
+    game.children = [{"name": "Duncan", "gender": "male", "alive": True}]
+    game._die("wolf")
+    heir = game.pending_heir
+    assert heir["coin"] == 20
+    assert heir["reputation"] == 5
+    assert heir["items"]["inventory"]["ore"] == 3
+    assert heir["items"]["food"] == 2
+    assert heir["items"]["bandages"] == 1
+    assert heir["taught_skill"] == "gathering"
+    game.start_heir()
+    assert game.player["coin"] == 20
+    assert game.player["reputation"] == 5
+    assert game.player["inventory"]["ore"] == 3
+    assert game.player["food"] == 2
+    assert game.player["gathering"] == slice_config()["player"]["start_gathering"] + 1
+    assert game.player["fighting"] == slice_config()["player"]["start_fighting"]
+    assert game.at_home()
+    assert game.screen == "map"
+
+
+def test_starvation_drains_hp_each_turn_and_rest_gives_no_reputation():
+    game = _house(22)
+    game.player["hunger"] = 0
+    hp = game.player["hp"]
+    game.wait()
+    assert game.player["alive"] is True
+    assert game.player["hp"] == hp - slice_config()["hunger"]["starve_damage_per_turn"]
+    assert game.is_starving() is True
+    game.player["hunger"] = 20
+    game.screen = "settlement"
+    game.player["x"] = game.local_map["home_x"]
+    game.player["y"] = game.local_map["home_y"]
+    before = game.player["reputation"]
+    game.rest()
+    assert game.player["reputation"] == before
+
+
+def test_hunger_meter_maps_zero_to_forty_eight_onto_twenty_segments():
+    game = _house(23)
+    game.player["hunger"] = 0
+    assert game.hunger_meter() == 0
+    game.player["hunger"] = 48
+    assert game.hunger_meter() == 20
+    game.player["hunger"] = 24
+    assert game.hunger_meter() == 10
 
 
 def test_slice_audio_files_are_present():

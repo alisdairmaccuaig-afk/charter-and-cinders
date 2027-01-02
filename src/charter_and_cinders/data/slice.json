@@ -27,7 +27,8 @@
     "start_age": 16,
     "start_hp": 20,
     "start_hunger": 48,
-    "max_hunger": 100,
+    "max_hunger": 48,
+    "hunger_meter_segments": 20,
     "start_coin": 2,
     "start_gathering": 1,
     "start_fighting": 1,
@@ -35,13 +36,13 @@
     "weight_limit": 22,
     "unarmed_damage": 1,
     "start_weapon_damage": 2,
-    "flee_chance_percent": 70,
+    "flee_chance_percent": 90,
     "sight_radius": 8
   },
   "hunger": {
     "drain_per_hour": 1,
     "starve_at": 0,
-    "starve_damage_per_hour": 1,
+    "starve_damage_per_turn": 1,
     "food_restore": 24,
     "food_weight": 1,
     "starting_food": 0
@@ -90,18 +91,25 @@
       "ore": 3,
       "food": 1
     },
-    "reputation_per_sale": 1,
-    "reputation_per_rest": 1,
+    "reputation_per_sale": 2,
+    "reputation_first_sale_bonus": 3,
+    "reputation_bandit_kill": 4,
+    "reputation_boar_kill": 6,
+    "reputation_per_rest": 0,
     "sell_deed_count": 50
   },
   "marriage": {
-    "coin_cost": 16,
+    "coin_cost": 11,
     "reputation_needed": 5,
-    "child_delay_seasons": 2
+    "child_delay_seasons": 1,
+    "candidate_count": 3
   },
   "succession": {
     "inherit_coin_percent": 50,
-    "fresh_trait_percent": 20
+    "inherit_reputation_percent": 50,
+    "taught_skill_bonus": 1,
+    "fresh_trait_percent": 20,
+    "heir_start_age": 16
   },
   "gathering": {
     "base_yield": 4,
@@ -136,9 +144,9 @@
     "enemy_min_distance": 12
   },
   "enemy_counts": {
-    "wolf": 5,
-    "bandit": 3,
-    "blighted_boar": 2
+    "wolf": 4,
+    "bandit": 2,
+    "blighted_boar": 1
   },
   "resources": {
     "wood": {"name": "Wood", "glyph": "≡", "colour": [185, 130, 75]},
@@ -156,7 +164,7 @@
       "hp": 12,
       "damage": 5,
       "speed": 2,
-      "aggro": 4,
+      "aggro": 1,
       "coin_drop": 0
     },
     "bandit": {
@@ -167,7 +175,7 @@
       "hp": 12,
       "damage": 6,
       "speed": 1,
-      "aggro": 6,
+      "aggro": 4,
       "coin_drop": 6
     },
     "blighted_boar": {
@@ -203,6 +211,8 @@
     "bot_runs": 8,
     "bot_max_generations": 4,
     "bot_max_actions_per_life": 4000,
-    "heir_life_percent": 50
+    "heir_life_percent": 60,
+    "min_life_minutes": 4,
+    "balance_seeds": [42, 7, 3, 1, 11]
   }
 }

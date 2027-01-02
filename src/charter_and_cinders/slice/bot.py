@@ -66,8 +66,8 @@ def _play_one_life(game, max_actions):
 def _bot_act(game):
     player = game.player
     cfg = slice_config()
-    hungry = player["hunger"] < cfg["hunger"]["food_restore"]
-    hurt = player["hp"] <= (player["max_hp"] * 2) // 3
+    hungry = player["hunger"] < cfg["hunger"]["food_restore"] + 12
+    hurt = player["hp"] <= (player["max_hp"] * 4) // 5
 
     if game.screen == "settlement":
         _bot_in_settlement(game, hungry, hurt)
@@ -92,24 +92,22 @@ def _bot_act(game):
     enemy = _nearest_enemy(game)
     if enemy is not None:
         dist = max(abs(enemy["x"] - player["x"]), abs(enemy["y"] - player["y"]))
-        if dist <= 3 and dist > 1:
+        if dist <= 1:
+            # Flee low-HP fights. A healthy character may fight a wolf or bandit.
+            # The bot flees rather than gambling a life on a close fight.
+            game.flee()
+            return
+        # Step aside only when hurt and an enemy is close, so gathering can continue.
+        if dist <= 2 and player["hp"] <= player["max_hp"] // 2:
             _step_away(game, enemy)
             return
-        if dist <= 1:
-            # Fight wolves; flee tougher foes when hurt or still fresh.
-            if enemy["kind"] == "wolf" and player["hp"] >= player["max_hp"] - 2:
-                game.attack(enemy)
-            elif enemy["kind"] == "bandit" and player["hp"] >= player["max_hp"] - 1 and player["has_weapon"]:
-                game.attack(enemy)
-            else:
-                _step_away(game, enemy)
-            return
-        # Keep away from a nearby boar even before it is adjacent.
-        if enemy["kind"] == "blighted_boar":
+        if enemy["kind"] == "blighted_boar" and dist <= 3:
             _step_away(game, enemy)
             return
 
-    can_shop = player["coin"] >= game.buy_price(slice_config()["economy"]["food_price"]) or _has_goods(game)
+    food_price = game.buy_price(slice_config()["economy"]["food_price"])
+    can_shop = player["coin"] >= food_price or _has_goods(game)
+    low_food = player["food"] <= 1 and player["hunger"] < 40
     # Keep gathering until the first sale, so reputation can rise toward marriage.
     need_home = (
         (hungry and player["food"] == 0 and can_shop)
@@ -117,6 +115,7 @@ def _bot_act(game):
         or _pack_full(game)
         or _ready_to_marry(game)
         or (player["married"] and not player["has_child"] and player["food"] == 0 and can_shop)
+        or (low_food and can_shop)
         or (player["food"] == 0 and can_shop)
         or (not player["married"] and player["reputation"] < game.marriage_reputation_needed() and _has_goods(game) and _pack_full(game))
     )
@@ -128,7 +127,9 @@ def _bot_act(game):
     if node is not None:
         tx, ty = node
         if player["x"] == tx and player["y"] == ty:
-            game.gather()
+            if _pack_full(game) or not game.gather():
+                # A full pack, or nothing left here: go home rather than stall.
+                _step_toward_tile(game, game.local_map["home_x"], game.local_map["home_y"])
         else:
             _step_toward_tile(game, tx, ty)
         return
@@ -153,7 +154,10 @@ def _bot_in_settlement(game, hungry, hurt):
     if hurt and player["food"] > 0 and player["hunger"] >= slice_config()["time"]["hours_per_day"] * slice_config()["hunger"]["drain_per_hour"]:
         game.rest()
         return
-    food_reserve = game.buy_price(slice_config()["economy"]["food_price"]) * 2
+    food_reserve = game.buy_price(slice_config()["economy"]["food_price"]) * 4
+    if player["food"] < 2 and player["coin"] >= game.buy_price(slice_config()["economy"]["food_price"]):
+        if game.buy("food"):
+            return
     if not player["has_weapon"] and player["coin"] >= game.buy_price(slice_config()["economy"]["weapon_price"]) + food_reserve:
         if game.buy("weapon"):
             return
@@ -161,7 +165,8 @@ def _bot_in_settlement(game, hungry, hurt):
         if game.buy("tool"):
             return
     if _ready_to_marry(game):
-        if game.marry():
+        game.court_candidates_ready()
+        if game.marry(0):
             return
     if player["married"] and not player["has_child"]:
         if player["food"] <= 0:
@@ -176,7 +181,13 @@ def _bot_in_settlement(game, hungry, hurt):
         if player["hunger"] < slice_config()["time"]["hours_per_day"] * slice_config()["hunger"]["drain_per_hour"]:
             game.leave_settlement()
             return
+        if player["coin"] < game.buy_price(slice_config()["economy"]["food_price"]) and player["food"] < 2:
+            game.leave_settlement()
+            _step_off_home(game)
+            return
         game.rest()
+        return
+    if player["food"] < 3 and game.buy("food"):
         return
     game.leave_settlement()
     # Step off the home tile so the next gather trip can start.
@@ -188,7 +199,8 @@ def _ready_to_marry(game):
     if player["married"]:
         return False
     cost = slice_config()["marriage"]["coin_cost"]
-    return player["coin"] >= cost and player["reputation"] >= game.marriage_reputation_needed()
+    food_reserve = game.buy_price(slice_config()["economy"]["food_price"]) * 4
+    return player["coin"] >= cost + food_reserve and player["reputation"] >= game.marriage_reputation_needed()
 
 
 def _has_goods(game):
@@ -196,7 +208,10 @@ def _has_goods(game):
 
 
 def _pack_full(game):
-    return game.carried_weight() >= game.weight_limit() - 1
+    """True when the pack cannot take another typical load."""
+    weights = slice_config()["economy"]["weights"]
+    room = game.weight_limit() - game.carried_weight()
+    return room < min(weights[kind] for kind in slice_config()["resources"]) or room < 3
 
 
 def _nearest_resource(game):
@@ -212,6 +227,16 @@ def _nearest_resource(game):
                 best_dist = dist
                 best = (x, y)
     return best
+
+
+def _enemy_near(game, x, y):
+    """True when a living enemy stands on or beside this tile."""
+    for enemy in game.local_map["enemies"]:
+        if enemy["hp"] <= 0:
+            continue
+        if max(abs(enemy["x"] - x), abs(enemy["y"] - y)) <= 1:
+            return True
+    return False
 
 
 def _nearest_enemy(game):
@@ -297,6 +322,8 @@ def _bfs(game, tx, ty, avoid_home=False):
             if avoid_home and (nx, ny) == home and (nx, ny) != goal:
                 continue
             if not is_passable(game.local_map, nx, ny):
+                continue
+            if (nx, ny) != goal and _enemy_near(game, nx, ny):
                 continue
             came[(nx, ny)] = (x, y)
             if (nx, ny) == goal:

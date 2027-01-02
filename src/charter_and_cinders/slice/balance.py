@@ -52,6 +52,9 @@ def bot_balance(seed=42, runs=None):
     avg_turns = sum(life["turns"] for life in lives) / max(1, len(lives))
     avg_minutes = sum(life["minutes"] for life in lives) / max(1, len(lives))
     reached = sum(1 for report in reports if report["family_size"] >= 3)
+    causes = {}
+    for life in lives:
+        causes[life["cause"]] = causes.get(life["cause"], 0) + 1
     return {
         "runs": runs,
         "lives": len(lives),
@@ -59,8 +62,19 @@ def bot_balance(seed=42, runs=None):
         "avg_turns": avg_turns,
         "avg_minutes": avg_minutes,
         "houses_reaching_3": reached,
+        "causes": causes,
         "reports": reports,
     }
+
+
+def multi_seed_balance(seeds=None, runs=None):
+    """Run the bot report on several world seeds."""
+    cfg = slice_config()
+    seeds = seeds or cfg["balance_targets"].get("balance_seeds", [42])
+    results = []
+    for seed in seeds:
+        results.append((seed, bot_balance(seed=seed, runs=runs)))
+    return results
 
 
 def format_report(seed=42):
@@ -87,7 +101,19 @@ def format_report(seed=42):
         f"  Average life: {bot['avg_turns']:.0f} turns, about {bot['avg_minutes']:.1f} minutes",
         f"  Lives with an heir: {bot['heir_percent']:.0f}%",
         f"  Houses reaching 3 generations: {bot['houses_reaching_3']} / {bot['runs']}",
+        "  Causes of death:",
     ]
+    for cause in ("wolf", "bandit", "blighted_boar", "starvation", "old_age", "still alive"):
+        if cause in bot["causes"]:
+            lines.append(f"    {cause}: {bot['causes'][cause]}")
+    lines.append("")
+    lines.append("Several seeds:")
+    for seed_value, result in multi_seed_balance(runs=4):
+        lines.append(
+            f"  Seed {seed_value}: heir {result['heir_percent']:.0f}%, "
+            f"{result['avg_minutes']:.1f} min, "
+            f"3+ generations {result['houses_reaching_3']} / {result['runs']}"
+        )
     return "\n".join(lines)
 
 

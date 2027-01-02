@@ -255,15 +255,18 @@ Name your house, then:
 | Arrow keys, numpad or vi keys (`h j k l y u b n`) | Move |
 | G | Gather from the tile underfoot |
 | Walk into an enemy | Attack |
+| F | Flee from adjacent enemies |
 | Enter | Open the settlement menu when you stand in the village |
 | I | Inventory |
-| F | Family tree |
+| H | Family tree |
 | E | Eat food |
 | Esc | Leave a menu, or leave the slice |
 
-In the village: **S** sell, **D** food, **T** better tool, **W** weapon, **B** bandage, **R** rest, **C** marry.
+A life stays on the local map. There is no region or world browsing during a life.
 
-Hunger drains as time passes. Buy food, or you will starve. Marriage needs coin and reputation. A child arrives a few seasons later. When you die, the obituary lists your name, years, deeds and coin. An heir inherits half the coin, the stored gear and one trait. With no child, the line ends.
+In the village: **S** sell, **D** food, **T** better tool, **W** weapon, **B** bandage, **R** rest, **C** court. If more than one candidate is available, choose with **1**, **2** or **3**.
+
+Hunger is shown as a 20-segment meter. The internal scale stays 0 to 48. At 0 the panel shows **Starving** and HP falls each turn. Buy food, or you will starve. Reputation comes from selling, from killing bandits and blighted boars, and from the first sale of each resource. Resting gives no reputation. Marriage needs coin and reputation. A child arrives one season after the wedding. When you die, the obituary lists what the heir receives: all items, half the coin, half the reputation, skills reset, and +1 in the parent's highest skill. With no child, the line ends.
 
 Every tunable number lives in `src/charter_and_cinders/data/slice.json`. Story text lives in `slice_story.json`:
 

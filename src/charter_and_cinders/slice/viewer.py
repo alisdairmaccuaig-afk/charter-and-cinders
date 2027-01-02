@@ -61,6 +61,8 @@ class SliceViewer:
         self.panel_mode = "overview"
         self.settlement_index = 0
         self.family_index = 0
+        self.court_open = False
+        self.court_index = 0
         self.message = "Name your house, then press Enter."
         self.save_data = load_game()
         surnames = slice_story_surnames()
@@ -70,6 +72,7 @@ class SliceViewer:
         name = self.house_name.strip() or self.settlement.name
         self.game = new_game(self.world, self.settlement, name, seed=self.seed)
         self.screen = "map"
+        self._show_start_hints()
         self.message = self.game.log[-1]
         self._autosave()
         audio.play_music("amb_local", fade_ms=0)
@@ -129,7 +132,7 @@ class SliceViewer:
         if self.game.screen == "obituary":
             return self._key_obituary(key, keys)
         if self.game.screen == "family":
-            if key in (keys.ESCAPE, keys.F, keys.H, keys.RETURN):
+            if key in (keys.ESCAPE, keys.H, keys.RETURN):
                 self.game.close_family()
                 self.screen = self.game.screen
             elif key == keys.UP:
@@ -195,7 +198,11 @@ class SliceViewer:
         if key == keys.C:
             self.panel_mode = "details" if self.panel_mode != "details" else "overview"
             return True
-        if key in (keys.F, keys.H):
+        if key == keys.F:
+            game.flee()
+            self._after_action()
+            return True
+        if key == keys.H:
             game.show_family()
             self.screen = "family"
             return True
@@ -220,6 +227,8 @@ class SliceViewer:
 
     def _key_settlement(self, key, keys):
         game = self.game
+        if self.court_open:
+            return self._key_court(key, keys)
         if key == keys.ESCAPE:
             game.leave_settlement()
             self.screen = "map"
@@ -258,10 +267,9 @@ class SliceViewer:
             self._after_action()
             return True
         if key == keys.C:
-            game.marry()
-            self._after_action()
+            self._open_court()
             return True
-        if key in (keys.F, keys.H):
+        if key == keys.H:
             game.show_family()
             self.screen = "family"
             return True
@@ -280,7 +288,8 @@ class SliceViewer:
         elif choice == 2:
             game.rest()
         elif choice == 3:
-            game.marry()
+            self._open_court()
+            return
         else:
             game.leave_settlement()
             self.screen = "map"
@@ -288,7 +297,7 @@ class SliceViewer:
         self._after_action()
 
     def _key_obituary(self, key, keys):
-        if key in (keys.F, keys.H):
+        if key == keys.H:
             self.game.show_family()
             self.screen = "family"
             return True
@@ -308,8 +317,64 @@ class SliceViewer:
             return True
         return True
 
+    def _show_start_hints(self):
+        if self.game is None:
+            return
+        self.game.show_hint("move", "Hint: Move with arrows, WASD, numpad or vi keys.")
+        self.game.show_hint("gather", "Hint: Press G on a resource tile to gather.")
+        self.game.show_hint("home", "Hint: Walk into the settlement to sell, buy, rest and marry.")
+        self.game.show_hint("death", "Hint: If you die with a child, your heir continues the house.")
+
+    def _open_court(self):
+        game = self.game
+        if game.player["married"]:
+            game.add_log("You are already married.")
+            self._after_action()
+            return
+        candidates = game.court_candidates_ready()
+        if len(candidates) <= 1:
+            game.marry(0)
+            self._after_action()
+            return
+        self.court_open = True
+        self.court_index = 0
+
+    def _key_court(self, key, keys):
+        game = self.game
+        candidates = game.court_candidates_ready()
+        if key == keys.ESCAPE:
+            self.court_open = False
+            return True
+        if key == keys.UP:
+            self.court_index = (self.court_index - 1) % max(1, len(candidates))
+            return True
+        if key == keys.DOWN:
+            self.court_index = (self.court_index + 1) % max(1, len(candidates))
+            return True
+        number_keys = {
+            keys.N1: 0, keys.N2: 1, keys.N3: 2, keys.N4: 3,
+            keys.KP_1: 0, keys.KP_2: 1, keys.KP_3: 2,
+        }
+        if key in number_keys and number_keys[key] < len(candidates):
+            self.court_index = number_keys[key]
+            game.marry(self.court_index)
+            self.court_open = False
+            self._after_action()
+            return True
+        if key in (keys.RETURN, keys.KP_ENTER):
+            game.marry(self.court_index)
+            self.court_open = False
+            self._after_action()
+            return True
+        return True
+
     def _after_action(self):
         game = self.game
+        if game.gathered_count > 0:
+            game.show_hint("gather", "Hint: Press G on a resource tile to gather.")
+            game.show_hint("home", "Hint: Return home to sell goods and buy food.")
+        if game.player and not game.player["alive"]:
+            game.show_hint("death", "Hint: If you die with a child, your heir continues the house.")
         if game.log:
             self.message = game.log[-1]
         self.screen = game.screen
@@ -434,7 +499,7 @@ class SliceViewer:
             self._draw_panel(console)
         self._print_log(console, self.game.log)
         self._print_local_legend(console)
-        hints = "Arrows/WASD Move  G Gather  bump Fight  Enter Home  I Inventory  F Family  Esc Back"
+        hints = "Move  G Gather  F Flee  bump Fight  Enter Home  I Pack  H Family  Esc Back"
         if self.game.screen == "settlement":
             hints = "↑/↓ Choose  Enter Open  S Sell  Esc Leave  H Family  F1 Help"
         console.print(1, FOOTER_ROW, clip(hints, WINDOW_COLUMNS - 2), fg=TEXT, bg=STATUS_BG)
@@ -464,7 +529,7 @@ class SliceViewer:
             f"House {self.game.house_name} | Generation {self.game.generation}",
             "────────────────────────────────────",
             f"HP     {_bar(p['hp'], p['max_hp'])} {p['hp']}/{p['max_hp']}",
-            f"Hunger {_bar(int(p['hunger']), cfg['player']['max_hunger'])} {int(p['hunger'])}/{cfg['player']['max_hunger']}",
+            f"Hunger {_bar(self.game.hunger_meter(), 20, 20)} {self.game.hunger_meter()}/20",
             f"Age {p['age']:<12} Coin {p['coin']}",
             f"Reputation {p['reputation']}",
             "────────────────────────────────────",
@@ -497,9 +562,13 @@ class SliceViewer:
                 lines.append(clip(trait["effect"], PANEL_WIDTH))
             lines.append(f"Gathering {p['gathering']} | Fighting {p['fighting']}")
             lines.append("Marriage: Court/Marry at home")
+            if self.game.is_starving():
+                lines.append("Starving")
         else:
             lines.append(f"Gathering {p['gathering']}       Fighting {p['fighting']}")
             lines.append(f"Trait: {p['trait'] or 'None'}")
+            if self.game.is_starving():
+                lines.append("Starving")
             lines.append(f"Spouse: {p['spouse'] or 'None'}")
             heir = p["child_name"] if p["has_child"] else "None yet"
             lines.append(f"! Heir: {heir}" if not p["has_child"] else f"Heir: {heir}")
@@ -515,7 +584,7 @@ class SliceViewer:
             lines.append("ACTIONS")
             lines.append("> Move: walk or bump to fight")
             lines.append("  G Gather    E Eat    B Bandage")
-            lines.append("  F Family    I Inventory")
+            lines.append("  F Flee    H Family    I Inventory")
         self._print_panel(console, lines)
 
     def _nearby_lines(self):
@@ -570,10 +639,14 @@ class SliceViewer:
             f"Happiness: {int(s.happiness)}/100",
             "────────────────────────────────────",
             f"Coin {p['coin']:<12} Reputation {p['reputation']}",
-            f"HP {p['hp']}/{p['max_hp']:<10} Hunger {int(p['hunger'])}",
+            f"HP {p['hp']}/{p['max_hp']:<10} Hunger {self.game.hunger_meter()}/20",
+        ]
+        if self.game.is_starving():
+            lines.append("Starving")
+        lines.extend([
             f"Weight {self.game.carried_weight()}/{self.game.weight_limit()}",
             "────────────────────────────────────",
-        ]
+        ])
         for title, detail in choices:
             lines.append(title)
             lines.append(clip(detail, PANEL_WIDTH))
@@ -593,6 +666,20 @@ class SliceViewer:
         console.print(left + 2, top + 1, clip(f"You are visiting {s.name}.", width - 4), fg=TEXT, bg=(16, 14, 12))
         console.print(left + 2, top + 2, "Choose from the menu on the right.", fg=TEXT, bg=(16, 14, 12))
         console.print(left + 2, top + 3, "Esc or Leave: back to the local map.", fg=MUTED, bg=(16, 14, 12))
+        if self.court_open:
+            self._draw_court(console)
+
+    def _draw_court(self, console):
+        candidates = self.game.court_candidates_ready()
+        left, top, width, height = 8, 10, 42, 12
+        console.draw_frame(left, top, width, height, fg=HEADING, bg=(16, 14, 12))
+        console.print(left + 2, top + 1, "COURT / MARRY", fg=HEADING, bg=(16, 14, 12))
+        console.print(left + 2, top + 2, "Choose a candidate:", fg=TEXT, bg=(16, 14, 12))
+        for i, person in enumerate(candidates[:3]):
+            mark = ">" if i == self.court_index else " "
+            line = f"{mark} {i + 1}  {person['name']}  {person['trait']}"
+            console.print(left + 2, top + 4 + i, clip(line, width - 4), fg=TEXT, bg=(16, 14, 12))
+        console.print(left + 2, top + 8, "1-3 or Enter to marry. Esc cancels.", fg=MUTED, bg=(16, 14, 12))
 
     def _draw_obituary(self, console):
         self._draw_obituary_panel(console)
@@ -647,8 +734,12 @@ class SliceViewer:
                 "────────────────────────────────────",
                 "INHERITANCE",
                 f"Coin: {heir.get('coin', 0)} (50% of {obit.get('coin', 0)})",
-                "All stored gear:",
+                "All items, carried and stored:",
                 f"  {gear}",
+                f"Coin: {heir.get('coin', 0)} (50% of {obit.get('coin', 0)})",
+                f"Reputation: {heir.get('reputation', 0)} (50%)",
+                "Skills reset to base.",
+                f"+1 {heir.get('taught_skill', 'gathering')} from a parent",
                 f"Trait: {heir.get('trait', '')}",
                 "────────────────────────────────────",
                 "CONTINUES AT HOME",
@@ -802,7 +893,8 @@ class SliceViewer:
             "Bump an enemy               attack",
             "Enter                       settlement menu",
             "I                           inventory",
-            "F                           family tree",
+            "F                           flee",
+            "H                           family tree",
             "E                           eat food",
             "Esc                         back",
             "",
@@ -928,6 +1020,10 @@ def _print_wrapped(console, x, y, text, width, bg=None):
 
 def slice_story_surnames():
     return list(slice_story().get("surnames", []))
+
+
+def game_meter(game):
+    return game.hunger_meter()
 
 
 def _bar(value, maximum, width=10):

@@ -486,7 +486,7 @@ def draw_help(console):
         "Esc             close panels or zoom out",
         "",
         "Life: arrows move, G gather, bump fight",
-        "Enter village, I pack, F family, Esc back",
+        "Enter village, F flee, H family, Esc back",
         "",
         "F1 or Esc closes this help.",
     ]

@@ -80,6 +80,12 @@ class SliceGame:
         self.home_menu_armed = True
         self.gathered_count = 0
         self.kills = 0
+        self.house_reputation = 0
+        self.first_sales = []
+        self.hints_shown = []
+        self.starving_logged = False
+        self.court_candidates = []
+        self.children = []
 
     # -- lives --------------------------------------------------------------
 
@@ -108,8 +114,13 @@ class SliceGame:
             coin=coin,
             name=heir["name"],
             gender=heir.get("gender"),
+            reputation=heir.get("reputation", 0),
+            items=heir.get("items"),
+            taught_skill=heir.get("taught_skill"),
         )
         self.add_log(f"{heir['name']} takes up the house. Legacy {self.legacy}.")
+        if heir.get("taught_skill"):
+            self.add_log(f"Taught at their parent's side: +1 {heir['taught_skill']}.")
 
     def start_new_house(self, house_name=None):
         """After a line ends, found a fresh house on the same map."""
@@ -120,7 +131,8 @@ class SliceGame:
         self.local_map = generate_local_map(self.world, self.settlement, self.rng)
         self.start_first_life()
 
-    def _begin_life(self, parent, inherited_trait, coin, name=None, gender=None):
+    def _begin_life(self, parent, inherited_trait, coin, name=None, gender=None,
+                    reputation=None, items=None, taught_skill=None):
         cfg = self.cfg["player"]
         if gender is None:
             gender = "female" if self.rng.randrange(2) else "male"
@@ -135,32 +147,50 @@ class SliceGame:
         weapon = cfg["start_weapon_damage"]
         tool = 0
         bandages = 0
-        for item in gear:
-            if item == "weapon":
-                weapon = self.cfg["economy"]["better_weapon_damage"]
-            elif item == "tool":
+        inventory = {key: 0 for key in self.cfg["resources"]}
+        food = self.cfg["hunger"]["starting_food"]
+        if items:
+            inventory = {key: int(items.get("inventory", {}).get(key, 0)) for key in self.cfg["resources"]}
+            food = int(items.get("food", 0))
+            bandages = int(items.get("bandages", 0))
+            if items.get("has_tool"):
                 tool = self.cfg["economy"]["tool_gather_bonus"]
-            elif item == "bandage":
-                bandages += 1
+            if items.get("has_weapon"):
+                weapon = self.cfg["economy"]["better_weapon_damage"]
+        else:
+            for item in gear:
+                if item == "weapon":
+                    weapon = self.cfg["economy"]["better_weapon_damage"]
+                elif item == "tool":
+                    tool = self.cfg["economy"]["tool_gather_bonus"]
+                elif item == "bandage":
+                    bandages += 1
+        gathering = cfg["start_gathering"]
+        fighting = cfg["start_fighting"]
+        bonus = self.cfg["succession"]["taught_skill_bonus"]
+        if taught_skill == "gathering":
+            gathering += bonus
+        elif taught_skill == "fighting":
+            fighting += bonus
         self.player = {
             "name": name,
             "gender": gender,
-            "age": cfg["start_age"],
-            "born_age": cfg["start_age"],
+            "age": self.cfg["succession"]["heir_start_age"] if parent is not None else cfg["start_age"],
+            "born_age": self.cfg["succession"]["heir_start_age"] if parent is not None else cfg["start_age"],
             "hp": hp,
             "max_hp": hp,
             "hunger": cfg["start_hunger"],
             "coin": int(coin),
-            "gathering": cfg["start_gathering"],
-            "fighting": cfg["start_fighting"],
+            "gathering": gathering,
+            "fighting": fighting,
             "gathering_xp": 0,
             "fighting_xp": 0,
-            "reputation": cfg["start_reputation"],
+            "reputation": cfg["start_reputation"] if reputation is None else int(reputation),
             "trait": trait,
             "x": self.local_map["home_x"],
             "y": self.local_map["home_y"],
-            "inventory": {key: 0 for key in self.cfg["resources"]},
-            "food": self.cfg["hunger"]["starting_food"],
+            "inventory": inventory,
+            "food": food,
             "weapon_damage": weapon,
             "tool_bonus": tool,
             "bandages": bandages,
@@ -185,6 +215,9 @@ class SliceGame:
         self.home_menu_armed = False
         self.gathered_count = 0
         self.kills = 0
+        self.starving_logged = False
+        self.court_candidates = []
+        self.children = []
         self.obituary = None
         self.line_ended = False
         self.seen_enemies = set()
@@ -305,10 +338,16 @@ class SliceGame:
         drain = self.hunger_drain_per_hour() * hours
         self.player["hunger"] = max(0, self.player["hunger"] - drain)
         if self.player["hunger"] <= self.cfg["hunger"]["starve_at"]:
-            self.player["hp"] -= self.cfg["hunger"]["starve_damage_per_hour"] * hours
+            if not self.starving_logged:
+                self.starving_logged = True
+                self.add_log("! Starving. Eat food, or you will lose HP each turn.")
+            # Hunger at 0 costs HP each turn, not an instant death.
+            self.player["hp"] -= self.cfg["hunger"]["starve_damage_per_turn"]
             if self.player["hp"] <= 0:
                 self._die("starvation")
                 return
+        else:
+            self.starving_logged = False
         self._maybe_advance_season()
 
     def _maybe_advance_season(self):
@@ -330,6 +369,7 @@ class SliceGame:
         self.player["has_child"] = True
         self.player["child_name"] = child
         self.player["child_gender"] = gender
+        self.children.append({"name": child, "gender": gender, "alive": True})
         self._note_deed(f"the birth of {child}")
         self.add_log(f"A child is born: {child}.")
 
@@ -362,9 +402,6 @@ class SliceGame:
         if enemy is not None:
             self.attack(enemy)
             return
-        if self._adjacent_enemy() and self._moving_away(dx, dy):
-            if not self._try_flee():
-                return
         if not is_passable(self.local_map, nx, ny):
             self.add_log("You cannot walk there.")
             return
@@ -436,6 +473,36 @@ class SliceGame:
         if self.player["alive"]:
             self._after_player_act()
 
+    def flee(self):
+        """Break away from adjacent enemies. F is the flee key.
+
+        Success moves the player one tile away if a free tile exists.
+        Failure lets an adjacent enemy strike. Reckless lowers the chance.
+        """
+        if not self._can_act():
+            return False
+        if self._adjacent_enemy() is None:
+            self.add_log("No enemy is close enough to flee.")
+            return False
+        self.actions += 1
+        self.pass_hours(self.cfg["time"]["flee_hours"])
+        if not self.player["alive"]:
+            return False
+        if self.rng.randrange(100) < self.flee_chance():
+            self._step_away_from_enemies()
+            self.add_log("You break away.")
+            # A successful flee breaks contact, so enemies do not strike this turn.
+            if self.player["alive"]:
+                self._notice_enemies()
+            return True
+        enemy = self._adjacent_enemy()
+        self.add_log("You fail to flee.")
+        if enemy is not None and self.player["alive"]:
+            self._enemy_strikes(enemy)
+        if self.player["alive"]:
+            self._after_player_act()
+        return False
+
     def wait(self):
         if not self._can_act():
             return
@@ -455,6 +522,7 @@ class SliceGame:
         restore = self.cfg["hunger"]["food_restore"]
         cap = self.cfg["player"]["max_hunger"]
         self.player["hunger"] = min(cap, self.player["hunger"] + restore)
+        self.starving_logged = False
         self.add_log("You eat a meal.")
         self.actions += 1
         self.pass_hours(self.cfg["time"]["eat_hours"])
@@ -505,6 +573,9 @@ class SliceGame:
             self.player["sold"][kind] += count
             self.player["inventory"][kind] = 0
             sold_any = True
+            if kind not in self.first_sales:
+                self.first_sales.append(kind)
+                self.player["reputation"] += self.cfg["economy"]["reputation_first_sale_bonus"]
             if self.player["sold"][kind] >= self.cfg["economy"]["sell_deed_count"]:
                 name = self.cfg["resources"][kind]["name"].lower()
                 self._note_deed(f"selling {self.cfg['economy']['sell_deed_count']} {name}")
@@ -571,14 +642,37 @@ class SliceGame:
         if self.screen != "settlement" or not self.player["alive"]:
             return False
         self.player["hp"] = self.player["max_hp"]
-        self.player["reputation"] += self.cfg["economy"]["reputation_per_rest"]
         self.add_log("You rest until the next day.")
         self.actions += 1
         self.pass_hours(self.cfg["time"]["rest_hours"])
         return True
 
-    def marry(self):
-        """Court and marry, if coin and reputation are high enough."""
+    def court_candidates_ready(self):
+        """Build the village court list once, so the chooser stays stable."""
+        if self.court_candidates:
+            return self.court_candidates
+        gender = "female" if self.player["gender"] == "male" else "male"
+        count = self.cfg["marriage"]["candidate_count"]
+        used = set()
+        candidates = []
+        for _ in range(count * 4):
+            if len(candidates) >= count:
+                break
+            name = self._pick_name(gender)
+            if name in used:
+                continue
+            used.add(name)
+            candidates.append({
+                "name": name,
+                "gender": gender,
+                "trait": self._random_trait(),
+                "age": self.cfg["player"]["start_age"] + self.rng.randrange(6),
+            })
+        self.court_candidates = candidates
+        return candidates
+
+    def marry(self, candidate_index=0):
+        """Court and marry one candidate, if coin and reputation are high enough."""
         if self.screen != "settlement" or not self.player["alive"]:
             return False
         if self.player["married"]:
@@ -591,12 +685,16 @@ class SliceGame:
         if self.player["reputation"] < self.marriage_reputation_needed():
             self.add_log("The village does not know you well enough yet.")
             return False
-        gender = "female" if self.player["gender"] == "male" else "male"
-        spouse = self._pick_name(gender)
+        candidates = self.court_candidates_ready()
+        if not candidates:
+            return False
+        index = max(0, min(int(candidate_index), len(candidates) - 1))
+        chosen = candidates[index]
+        spouse = chosen["name"]
         self.player["coin"] -= cost
         self.player["married"] = True
         self.player["spouse"] = spouse
-        self.player["spouse_trait"] = self._random_trait()
+        self.player["spouse_trait"] = chosen["trait"]
         delay = self.cfg["marriage"]["child_delay_seasons"]
         self.player["child_due_season"] = self.season + delay
         self._note_deed(f"marrying {spouse}")
@@ -639,10 +737,14 @@ class SliceGame:
             self.add_log(f"The {stats['name']} falls.")
         if enemy["kind"] == "blighted_boar":
             self._note_deed("slaying a blighted boar")
+            self.player["reputation"] += self.cfg["economy"]["reputation_boar_kill"]
+            self.add_log("The village is safer. Reputation rises.")
         elif enemy["kind"] == "wolf":
             self._note_deed("slaying a wolf")
         elif enemy["kind"] == "bandit":
             self._note_deed("driving off a bandit")
+            self.player["reputation"] += self.cfg["economy"]["reputation_bandit_kill"]
+            self.add_log("The village is safer. Reputation rises.")
 
     def _adjacent_enemy(self):
         px, py = self.player["x"], self.player["y"]
@@ -661,19 +763,28 @@ class SliceGame:
         later = max(abs(enemy["x"] - (self.player["x"] + dx)), abs(enemy["y"] - (self.player["y"] + dy)))
         return later > now
 
-    def _try_flee(self):
-        if self.rng.randrange(100) < self.flee_chance():
-            self.add_log("You break away.")
-            return True
+    def _step_away_from_enemies(self):
+        """Move one tile away from the nearest adjacent enemy, if possible."""
         enemy = self._adjacent_enemy()
-        self.add_log("You fail to flee.")
-        self.actions += 1
-        self.pass_hours(self.cfg["time"]["flee_hours"])
-        if enemy is not None and self.player["alive"]:
-            self._enemy_strikes(enemy)
-        if self.player["alive"]:
-            self._after_player_act()
-        return False
+        if enemy is None:
+            return
+        best = None
+        best_dist = -1
+        for dx, dy in DIRECTIONS.values():
+            nx = self.player["x"] + dx
+            ny = self.player["y"] + dy
+            if not is_passable(self.local_map, nx, ny):
+                continue
+            if self.enemy_at(nx, ny) is not None:
+                continue
+            dist = max(abs(enemy["x"] - nx), abs(enemy["y"] - ny))
+            if dist > best_dist:
+                best_dist = dist
+                best = (nx, ny)
+        if best is not None:
+            self.player["x"], self.player["y"] = best
+            if not self.at_home():
+                self.home_menu_armed = True
 
     def _after_player_act(self):
         self._move_enemies()
@@ -758,11 +869,14 @@ class SliceGame:
         self.player["hp"] = 0
         self.player["cause"] = cause
         self.house_coin = self.player["coin"]
+        self.house_reputation = self.player["reputation"]
+        items = self._carried_items()
         self._store_gear_from_player()
-        heir_ready = self.player["married"] and self.player["has_child"]
+        heir_child = self._eldest_living_child()
+        heir_ready = heir_child is not None
         deed = self._best_deed()
         cause_text = self.story["causes"].get(cause, cause)
-        heir_name = self.player["child_name"] if heir_ready else ""
+        heir_name = heir_child["name"] if heir_ready else ""
         templates = self.story["obituaries"]
         if heir_ready:
             template = templates[self.rng.randrange(len(templates) - 1)]
@@ -806,15 +920,26 @@ class SliceGame:
         }
         if heir_ready:
             inherit = (self.player["coin"] * self.cfg["succession"]["inherit_coin_percent"]) // 100
+            inherit_rep = (self.player["reputation"] * self.cfg["succession"]["inherit_reputation_percent"]) // 100
             trait = self._inherit_trait()
+            taught = self._highest_skill()
             self.pending_heir = {
-                "name": self.player["child_name"],
+                "name": heir_child["name"],
                 "generation": self.generation + 1,
                 "coin": inherit,
+                "reputation": inherit_rep,
                 "trait": trait,
                 "parent_name": self.player["name"],
-                "gender": self.player.get("child_gender"),
+                "gender": heir_child.get("gender"),
+                "items": items,
+                "taught_skill": taught,
+                "parent_gathering": self.player["gathering"],
+                "parent_fighting": self.player["fighting"],
             }
+            self.obituary["heir_coin"] = inherit
+            self.obituary["heir_reputation"] = inherit_rep
+            self.obituary["heir_items"] = items
+            self.obituary["taught_skill"] = taught
             self.line_ended = False
         else:
             self.pending_heir = None
@@ -822,6 +947,50 @@ class SliceGame:
             self.obituary["text"] = text
         self.screen = "obituary"
         self.add_log(f"{self.player['name']} has died.")
+
+    def _carried_items(self):
+        """Everything the heir inherits: carried goods, food and gear."""
+        return {
+            "inventory": dict(self.player["inventory"]),
+            "food": self.player["food"],
+            "bandages": self.player["bandages"],
+            "has_tool": self.player["has_tool"],
+            "has_weapon": self.player["has_weapon"],
+        }
+
+    def _eldest_living_child(self):
+        for child in self.children:
+            if child.get("alive", True):
+                return child
+        if self.player.get("has_child") and self.player.get("child_name"):
+            return {
+                "name": self.player["child_name"],
+                "gender": self.player.get("child_gender"),
+                "alive": True,
+            }
+        return None
+
+    def _highest_skill(self):
+        if self.player["fighting"] > self.player["gathering"]:
+            return "fighting"
+        return "gathering"
+
+    def hunger_meter(self):
+        """Map the internal 0-48 hunger scale onto a 20-segment meter."""
+        segments = self.cfg["player"]["hunger_meter_segments"]
+        maximum = max(1, self.cfg["player"]["max_hunger"])
+        filled = int(round(segments * float(self.player["hunger"]) / maximum))
+        return max(0, min(segments, filled))
+
+    def is_starving(self):
+        return self.player is not None and self.player["hunger"] <= self.cfg["hunger"]["starve_at"]
+
+    def show_hint(self, key, text):
+        """Show one first-life hint, once, without blocking play."""
+        if self.generation != 1 or key in self.hints_shown:
+            return
+        self.hints_shown.append(key)
+        self.add_log(text)
 
     def _store_gear_from_player(self):
         gear = []
@@ -891,6 +1060,12 @@ class SliceGame:
             "home_menu_armed": self.home_menu_armed,
             "gathered_count": self.gathered_count,
             "kills": self.kills,
+            "house_reputation": self.house_reputation,
+            "first_sales": self.first_sales,
+            "hints_shown": self.hints_shown,
+            "starving_logged": self.starving_logged,
+            "court_candidates": self.court_candidates,
+            "children": self.children,
         }
 
     @classmethod
@@ -924,6 +1099,12 @@ class SliceGame:
         game.home_menu_armed = data.get("home_menu_armed", True)
         game.gathered_count = data.get("gathered_count", 0)
         game.kills = data.get("kills", 0)
+        game.house_reputation = data.get("house_reputation", 0)
+        game.first_sales = data.get("first_sales", [])
+        game.hints_shown = data.get("hints_shown", [])
+        game.starving_logged = data.get("starving_logged", False)
+        game.court_candidates = data.get("court_candidates", [])
+        game.children = data.get("children", [])
         return game
 
 
