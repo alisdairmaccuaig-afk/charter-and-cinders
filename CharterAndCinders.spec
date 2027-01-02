@@ -5,8 +5,9 @@ Produces dist/CharterAndCinders/ with:
   CharterAndCinders.exe          windowed game launcher (no console)
   CharterAndCinders-console.exe  console twin used for headless smoke tests
 
-The desktop map, F3 minigames, pygame-ce, package JSON, fonts, title art
-and title audio are included. The browser build folder web/ is left out.
+The playable slice, pixel tiles, dialogue art, story JSON, audio,
+minigames, pygame-ce, package JSON, fonts, title art and title audio
+are included. The browser build folder web/ is left out.
 
 Build from the repository root:
   pyinstaller --noconfirm CharterAndCinders.spec
@@ -69,6 +70,12 @@ hiddenimports = [
     "pygame",
 ]
 hiddenimports += collect_submodules("charter_and_cinders.minigames")
+hiddenimports += collect_submodules("charter_and_cinders.slice")
+hiddenimports += [
+    "charter_and_cinders.tiles",
+    "charter_and_cinders.settings",
+    "charter_and_cinders.web_assets",
+]
 
 for package_name in ("tcod", "numpy", "pygame"):
     collected_datas, collected_binaries, collected_hidden = collect_all(package_name)
@@ -130,7 +137,6 @@ a = Analysis(
         "ruff",
         "tkinter",
         "pygbag",
-        "charter_and_cinders.web_assets",
         "charter_and_cinders.web_camera",
         "charter_and_cinders.web_info",
         "charter_and_cinders.web_layout",
