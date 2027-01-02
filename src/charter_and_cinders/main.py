@@ -6,6 +6,7 @@ Examples:
   python main.py --export --seed 42    save PNG pictures to output-images/
   python main.py --simulate 120 --seed 42   run 120 months and print a summary
   python main.py --minigames           open the three minigames
+  python main.py --slice               play one life on a local map
 """
 
 import argparse
@@ -77,9 +78,14 @@ def main():
                         help="run this many months without a window and print a summary")
     parser.add_argument("--minigames", action="store_true",
                         help="open the minigame launcher instead of the world map")
+    parser.add_argument("--slice", action="store_true",
+                        help="play a life on a local map (the first playable slice)")
     args = parser.parse_args()
 
-    if args.minigames:
+    if args.slice:
+        from charter_and_cinders.slice.viewer import run_slice
+        run_slice(args.seed)
+    elif args.minigames:
         from charter_and_cinders.minigames.launcher import run as run_minigames
         run_minigames()
     elif args.simulate is not None:

@@ -76,6 +76,7 @@ From the repository root, after installing:
 ```bash
 python main.py
 python main.py --seed 7
+python main.py --slice
 python -m charter_and_cinders
 charter-and-cinders
 ```
@@ -211,7 +212,8 @@ ruff check .
 | Mouse hover, or cursor on a settlement | Show a short tooltip |
 | N | Show or hide settlement names on the region view |
 | V | Next overlay: Terrain, Food, Population |
-| P | Switch the side panel between Settlement and Tile |
+| P | Play a life (the first playable slice) |
+| O | Switch the side panel between Settlement and Tile |
 | Tab | Switch focus between the map and the side panel |
 | Up / Down (panel focus) | Move through population groups |
 | PgUp / PgDn or mouse wheel on the panel | Change group pages |
@@ -233,7 +235,56 @@ The world view fits the whole 400 x 250 map into the viewport by combining tiles
 
 Row 0 is the status bar. The map sits in columns 0-57. The side panel is on the right. The bottom rows hold the message log, the overlay legend and the control hints.
 
-On the region view, settlements show their names. Hover a glyph or name, or move the cursor onto a settlement, to see a tooltip. Click or press Space to pin that settlement. The side panel then keeps showing it while the cursor moves, with a scrollable list of population groups. Press **P** for the tile under the cursor. **F2** opens the full legend.
+On the region view, settlements show their names. Hover a glyph or name, or move the cursor onto a settlement, to see a tooltip. Click or press Space to pin that settlement. The side panel then keeps showing it while the cursor moves, with a scrollable list of population groups. Press **O** for the tile under the cursor. **P** starts a life. **F2** opens the full legend.
+
+## First playable slice
+
+The slice is a 10-20 minute loop: one person, one local map, one hamlet or village, then death and an heir.
+
+```bash
+python main.py --slice
+python main.py --slice --seed 7
+```
+
+On the world or region map, **P** also starts a life. If the selected tile holds a hamlet or village, that place is used. Otherwise the game picks a random hamlet or village.
+
+Name your house, then:
+
+| Key | Action |
+| --- | --- |
+| Arrow keys, WASD or numpad | Move one tile, up, down, left or right |
+| G | Gather from the tile underfoot |
+| Walk into an enemy | Attack |
+| F | Flee from adjacent enemies |
+| Enter | Open the settlement menu when you stand in the village |
+| I | Inventory |
+| H | Family tree |
+| E | Eat food |
+| Esc | Leave a menu, or ask before leaving the slice |
+
+A life stays on the local map. There is no region or world browsing during a life.
+
+In the village: **S** sell, **D** food, **T** better tool, **W** weapon, **B** bandage, **R** rest, **C** court. Choosing **Buy** and pressing Enter opens the four shop items. If more than one candidate is available, choose with **1**, **2** or **3**. On the local map, **Esc** asks before quitting; the autosave is kept.
+
+Hunger is shown as a 20-segment meter. The internal scale stays 0 to 48. At 0 the panel shows **Starving** and HP falls each turn. Buy food, or you will starve. Rest is never blocked. Resting eats one food ration if you have one. If hunger is still 0, rest does not heal and that day's starvation damage still applies. Reputation comes from selling, from killing bandits and blighted boars, and from the first sale of each resource. Resting gives no reputation. Marriage needs coin and reputation. After the wedding, each season has a chance of a birth, and a house may have more than one child. The eldest living child is the heir. When you die, the obituary lists what the heir receives: all items, half the coin, half the reputation, skills reset, and +1 in the parent's highest skill. With no child, the line ends.
+
+Every tunable number lives in `src/charter_and_cinders/data/slice.json`. Story text lives in `slice_story.json`:
+
+- `first_names.male` / `first_names.female` and `surnames`
+- `traits`: `name`, `flavour`, and a suggested `effect` line
+- `obituaries`: templates 0-3 are used when there is an heir; template 4 is the line ending
+- placeholders: `{name}` `{house}` `{born_age}` `{age}` `{cause}` `{deed}` `{coin}` `{heir}` `{generation}` `{legacy}`
+- `causes` and `deeds_fallback`
+
+Glyphs and colours for the five resources and three enemies are in `slice.json`. Trait numbers are in the `traits` block of the same file.
+
+A balance report:
+
+```bash
+python -m charter_and_cinders.slice.balance
+```
+
+The browser build does not include the slice yet.
 
 ## Step 2: settlements and population
 
@@ -278,6 +329,7 @@ The tier symbols and colours come from the Lead Artist and are stored in the pac
 │   ├── simulation.py                # Monthly simulation, trade and migration
 │   ├── web_viewer.py                # Browser and phone pygame viewer
 │   ├── minigames/                   # Forge, Caravan Run, Tavern Dice and the launcher
+│   ├── slice/                       # First playable slice: rules, bot and tcod screens
 │   ├── data/                        # JSON game data, loaded as package data
 │   └── fonts/                       # DejaVu Sans Mono and its licence
 ├── tests/                           # pytest checks for steps 1 and 2
@@ -317,6 +369,9 @@ The tier symbols and colours come from the Lead Artist and are stored in the pac
 | `data/professions.json` | Professions and the terrain or buildings they need. |
 | `data/names.json` | Syllables for settlement names. |
 | `data/simulation.json` | Food, growth, carrying capacity, trade and migration tunables. |
+| `data/slice.json` | Slice tunables, glyphs, prices, enemies and trait numbers. |
+| `data/slice_story.json` | Slice names, trait flavour, obituaries and death causes. |
+| `slice/` | Slice rules, map generation, save/load, bot, balance report and tcod screens. |
 | `fonts/` | The bundled DejaVu Sans Mono font and its licence. |
 | `output-images/` | Where exported pictures go, including viewer screenshots. |
 

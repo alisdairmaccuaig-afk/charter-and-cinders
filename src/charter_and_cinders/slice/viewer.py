@@ -1,0 +1,1166 @@
+"""tcod screens for the first playable slice.
+
+Drawing and keys live here. Rules stay in game.py so tests can run
+without a window.
+"""
+
+import tcod
+import tcod.event
+
+from charter_and_cinders import audio
+from charter_and_cinders.settlement_ui import (
+    FOOTER_ROW,
+    HEADING,
+    LOG_ROWS,
+    LOG_TOP,
+    MAP_HEIGHT,
+    MAP_LEFT,
+    MAP_TOP,
+    MAP_WIDTH,
+    MUTED,
+    PANEL_BG,
+    PANEL_LEFT,
+    PANEL_WIDTH,
+    STATUS_BG,
+    TEXT,
+    WINDOW_COLUMNS,
+    WINDOW_ROWS,
+    clip,
+)
+from charter_and_cinders.settlements import place_settlements, settlement_at
+from charter_and_cinders.slice import save as slice_save
+from charter_and_cinders.slice.data import slice_config, slice_story, trait_by_name
+from charter_and_cinders.slice.game import (
+    SliceGame,
+    new_game,
+    pick_settlement,
+    terrain_colour,
+    terrain_glyph,
+)
+from charter_and_cinders.slice.save import load_game, save_game
+from charter_and_cinders.viewer import (
+    load_tileset,
+    present_console,
+    starting_window_size,
+)
+from charter_and_cinders.world import World
+
+
+class SliceViewer:
+    """Window state for one slice session."""
+
+    def __init__(self, seed=42, settlement=None, world=None, settlements=None):
+        self.seed = seed
+        self.world = world if world is not None else World(seed)
+        self.settlements = settlements if settlements is not None else place_settlements(self.world)
+        self.settlement = pick_settlement(self.settlements, settlement, seed=self.seed)
+        self.game = None
+        self.screen = "start"
+        self.house_name = ""
+        self.show_help = False
+        self.show_inventory = False
+        self.panel_mode = "overview"
+        self.settlement_index = 0
+        self.family_index = 0
+        self.court_open = False
+        self.court_index = 0
+        self.buy_open = False
+        self.buy_index = 0
+        self.confirm_quit = False
+        self.message = "Name your house, then press Enter."
+        self.save_data = load_game()
+        if self.save_data is None and slice_save.LAST_LOAD_WARNING:
+            self.message = "The autosave was unreadable. Start a new house."
+        surnames = slice_story_surnames()
+        self.house_name = surnames[0] if surnames else ""
+
+    def start_new(self):
+        name = self.house_name.strip() or self.settlement.name
+        self.game = new_game(self.world, self.settlement, name, seed=self.seed)
+        self.screen = "map"
+        self._show_start_hints()
+        self.message = self.game.log[-1]
+        self._autosave()
+        audio.play_music("amb_local", fade_ms=0)
+
+    def continue_save(self):
+        data = self.save_data
+        if not data:
+            return
+        site = _settlement_from_save(self.settlements, data)
+        if site is None:
+            self.message = "The saved settlement is missing. Start a new house."
+            return
+        self.settlement = site
+        try:
+            self.game = SliceGame.from_dict(data, self.world, site)
+            alive = bool(self.game.player and self.game.player["alive"])
+        except (KeyError, TypeError, ValueError):
+            slice_save._quarantine_save(slice_save.default_save_path())
+            self.save_data = None
+            self.game = None
+            self.screen = "start"
+            self.message = "The autosave was unreadable. Start a new house."
+            return
+        self.screen = self.game.screen
+        self.message = "Loaded the saved house."
+        if alive:
+            audio.play_music("amb_local", fade_ms=0)
+        elif self.game.screen == "obituary":
+            audio.play_slice_sfx("death")
+
+    def draw(self, console):
+        console.clear()
+        if self.screen == "start":
+            self._draw_start(console)
+        elif self.game is None:
+            self._draw_start(console)
+        elif self.game.screen == "settlement":
+            self._draw_map(console)
+            self._draw_settlement_panel(console)
+        elif self.game.screen == "obituary":
+            self._draw_map(console)
+            self._draw_obituary(console)
+        elif self.game.screen == "family":
+            self._draw_family(console)
+        else:
+            self._draw_map(console)
+        if self.show_help:
+            self._draw_help(console)
+        if self.confirm_quit:
+            self._draw_confirm_quit(console)
+
+    def handle_key(self, key, keys):
+        """Handle one key. Return False to leave the slice."""
+        if self.show_help:
+            if key in (keys.F1, keys.ESCAPE):
+                self.show_help = False
+            return True
+        if self.confirm_quit:
+            return self._key_confirm_quit(key, keys)
+        if key == keys.F1:
+            self.show_help = True
+            return True
+        if key == keys.M:
+            audio.toggle_mute()
+            return True
+        if self.screen == "start":
+            return self._key_start(key, keys)
+        if self.game is None:
+            return True
+        if self.game.screen == "obituary":
+            return self._key_obituary(key, keys)
+        if self.game.screen == "family":
+            if key in (keys.ESCAPE, keys.H, keys.RETURN):
+                self.game.close_family()
+                self.screen = self.game.screen
+            elif key == keys.UP:
+                self.family_index = max(0, self.family_index - 1)
+            elif key == keys.DOWN:
+                self.family_index += 1
+            return True
+        if self.game.screen == "settlement":
+            return self._key_settlement(key, keys)
+        return self._key_map(key, keys)
+
+    def handle_text(self, text):
+        if self.screen == "start" and text and text.isprintable():
+            if len(self.house_name) < 16:
+                self.house_name += text
+
+    def _key_start(self, key, keys):
+        if key == keys.ESCAPE:
+            return False
+        if key == keys.BACKSPACE:
+            self.house_name = self.house_name[:-1]
+            return True
+        if key in (keys.RETURN, keys.KP_ENTER):
+            if not self.house_name.strip():
+                self.message = "Enter a house name first."
+                return True
+            self.start_new()
+            return True
+        if key == keys.C and self.save_data:
+            self.continue_save()
+            return True
+        if key == keys.F5:
+            names = slice_story_surnames()
+            if names:
+                current = self.house_name if self.house_name in names else names[0]
+                self.house_name = names[(names.index(current) + 1) % len(names)]
+            return True
+        return True
+
+    def _key_map(self, key, keys):
+        game = self.game
+        direction = _direction_for_key(key, keys)
+        if direction:
+            before_hp = game.player["hp"]
+            game.step(direction)
+            if game.player["hp"] < before_hp or _just_fought(game):
+                audio.play_slice_hit()
+            self._after_action()
+            return True
+        if key == keys.G:
+            if game.gather():
+                audio.play_slice_sfx("pickup")
+            self._after_action()
+            return True
+        if key == keys.E:
+            game.eat()
+            self._after_action()
+            return True
+        if key == keys.I:
+            self.panel_mode = "inventory" if self.panel_mode != "inventory" else "overview"
+            self.show_inventory = self.panel_mode == "inventory"
+            return True
+        if key == keys.C:
+            self.panel_mode = "details" if self.panel_mode != "details" else "overview"
+            return True
+        if key == keys.F:
+            game.flee()
+            self._after_action()
+            return True
+        if key == keys.H:
+            game.show_family()
+            self.screen = "family"
+            return True
+        if key in (keys.RETURN, keys.KP_ENTER, keys.SPACE):
+            game.open_settlement()
+            self.screen = game.screen
+            return True
+        if key == keys.B:
+            game.use_bandage()
+            self._after_action()
+            return True
+        if key == keys.ESCAPE:
+            if self.show_inventory:
+                self.show_inventory = False
+                return True
+            self.confirm_quit = True
+            self.message = "Quit to title? Autosave is kept. Y / N"
+            return True
+        if key == keys.PERIOD:
+            game.wait()
+            self._after_action()
+        return True
+
+    def _key_settlement(self, key, keys):
+        game = self.game
+        if self.court_open:
+            return self._key_court(key, keys)
+        if self.buy_open:
+            return self._key_buy(key, keys)
+        if key == keys.ESCAPE:
+            game.leave_settlement()
+            self.screen = "map"
+            return True
+        if key == keys.UP:
+            self.settlement_index = (self.settlement_index - 1) % 5
+            return True
+        if key == keys.DOWN:
+            self.settlement_index = (self.settlement_index + 1) % 5
+            return True
+        if key in (keys.RETURN, keys.KP_ENTER):
+            self._activate_settlement_choice()
+            return True
+        if key == keys.S:
+            game.sell_all()
+            self._after_action()
+            return True
+        if key == keys.D:
+            game.buy("food")
+            self._after_action()
+            return True
+        if key == keys.T:
+            game.buy("tool")
+            self._after_action()
+            return True
+        if key == keys.W:
+            game.buy("weapon")
+            self._after_action()
+            return True
+        if key == keys.B:
+            game.buy("bandage")
+            self._after_action()
+            return True
+        if key == keys.R:
+            game.rest()
+            self._after_action()
+            return True
+        if key == keys.C:
+            self._open_court()
+            return True
+        if key == keys.H:
+            game.show_family()
+            self.screen = "family"
+            return True
+        if key == keys.E:
+            game.eat()
+            self._after_action()
+        return True
+
+    def _activate_settlement_choice(self):
+        choice = self.settlement_index
+        game = self.game
+        if choice == 0:
+            game.sell_all()
+        elif choice == 1:
+            self.buy_open = True
+            self.buy_index = 0
+            return
+        elif choice == 2:
+            game.rest()
+        elif choice == 3:
+            self._open_court()
+            return
+        else:
+            game.leave_settlement()
+            self.screen = "map"
+            return
+        self._after_action()
+
+    def _key_obituary(self, key, keys):
+        if key == keys.H:
+            self.game.show_family()
+            self.screen = "family"
+            return True
+        if key in (keys.RETURN, keys.KP_ENTER, keys.ESCAPE):
+            if self.game.line_ended:
+                kept = self.game.house_name or self.house_name
+                self.screen = "start"
+                self.game = None
+                self.house_name = kept or (slice_story_surnames()[0] if slice_story_surnames() else "")
+                self.message = "Your line has ended. Name a new house."
+                audio.play_music("title")
+                return True
+            self.game.start_heir()
+            self.screen = "map"
+            audio.play_music("title")
+            audio.play_music("amb_local", fade_ms=0)
+            self._autosave()
+            return True
+        return True
+
+    def _show_start_hints(self):
+        if self.game is None:
+            return
+        self.game.maybe_show_hints()
+
+    def _open_court(self):
+        game = self.game
+        if game.player["married"]:
+            game.add_log("You are already married.")
+            self._after_action()
+            return
+        candidates = game.court_candidates_ready()
+        if len(candidates) <= 1:
+            game.marry(0)
+            self._after_action()
+            return
+        self.court_open = True
+        self.court_index = 0
+
+    def _key_court(self, key, keys):
+        game = self.game
+        candidates = game.court_candidates_ready()
+        if key == keys.ESCAPE:
+            self.court_open = False
+            return True
+        if key == keys.UP:
+            self.court_index = (self.court_index - 1) % max(1, len(candidates))
+            return True
+        if key == keys.DOWN:
+            self.court_index = (self.court_index + 1) % max(1, len(candidates))
+            return True
+        number_keys = {
+            keys.N1: 0, keys.N2: 1, keys.N3: 2, keys.N4: 3,
+            keys.KP_1: 0, keys.KP_2: 1, keys.KP_3: 2,
+        }
+        if key in number_keys and number_keys[key] < len(candidates):
+            self.court_index = number_keys[key]
+            game.marry(self.court_index)
+            self.court_open = False
+            self._after_action()
+            return True
+        if key in (keys.RETURN, keys.KP_ENTER):
+            game.marry(self.court_index)
+            self.court_open = False
+            self._after_action()
+            return True
+        return True
+
+    def _key_buy(self, key, keys):
+        game = self.game
+        items = ("food", "tool", "weapon", "bandage")
+        if key == keys.ESCAPE:
+            self.buy_open = False
+            return True
+        if key == keys.UP:
+            self.buy_index = (self.buy_index - 1) % len(items)
+            return True
+        if key == keys.DOWN:
+            self.buy_index = (self.buy_index + 1) % len(items)
+            return True
+        shortcuts = {keys.D: 0, keys.T: 1, keys.W: 2, keys.B: 3, keys.N1: 0, keys.N2: 1, keys.N3: 2, keys.N4: 3}
+        if key in shortcuts:
+            self.buy_index = shortcuts[key]
+            game.buy(items[self.buy_index])
+            self._after_action()
+            return True
+        if key in (keys.RETURN, keys.KP_ENTER):
+            game.buy(items[self.buy_index])
+            self._after_action()
+            return True
+        return True
+
+    def _key_confirm_quit(self, key, keys):
+        if key in (keys.Y, keys.RETURN, keys.KP_ENTER):
+            self.confirm_quit = False
+            self._autosave()
+            return False
+        self.confirm_quit = False
+        self.message = "Still playing. Autosave kept."
+        return True
+
+    def _after_action(self):
+        game = self.game
+        if game.player and game.player["alive"]:
+            game.maybe_show_hints()
+        if game.log:
+            self.message = game.log[-1]
+        self.screen = game.screen
+        if game.player and not game.player["alive"]:
+            audio.play_slice_sfx("death")
+            audio.play_music("title")
+        self._autosave()
+
+    def _autosave(self):
+        if self.game is not None:
+            save_game(self.game.to_dict())
+
+    # -- drawing ------------------------------------------------------------
+
+    def _draw_start(self, console):
+        """Screen 1: house name and chosen home, in the shared 96 x 54 frame."""
+        self._draw_world_home(console)
+        self._draw_frame(console, "New house", "Choose a home")
+        console.print(1, 0, clip("[3 WORLD]  Choose a home", 56), fg=HEADING, bg=STATUS_BG)
+        panel = [
+            "START A HOUSE",
+            "────────────────────────────────────",
+            "HOUSE NAME",
+            f"[{self.house_name}_]",
+            "Type a name or choose a suggestion.",
+            "F5 Next suggested surname",
+            "────────────────────────────────────",
+            "HOME",
+            f"{_tier_glyph(self.settlement.tier)} {self.settlement.name} - {self.settlement.tier_name}",
+            f"Tile {self.settlement.x}, {self.settlement.y}",
+            "+ Can start here",
+            "",
+            "FOUNDER",
+            "Human | Age 16",
+            "",
+            f"Coin {slice_config()['player']['start_coin']} | Start age 16",
+            "────────────────────────────────────",
+            "> Start house",
+            "  Back",
+            "────────────────────────────────────",
+            "One autosave slot.",
+            "Death is permanent for each",
+            "character. Your house continues",
+            "through an heir.",
+        ]
+        if self.save_data:
+            panel.append("C Continue saved house")
+        self._print_panel(console, panel)
+        self._print_log(console, [self.message, "Select a hamlet or village to start."])
+        self._print_legend(console, "START", [
+            "∙ Hamlet   o Village   (available)",
+            "O Town     ☼ City      Ω Capital",
+            "Town, city, capital: unavailable",
+            "> Selected settlement",
+        ])
+        console.print(1, FOOTER_ROW, clip(
+            "Type name  F5 Surname  Enter Start house  C Continue  Esc Back",
+            WINDOW_COLUMNS - 2,
+        ), fg=TEXT, bg=STATUS_BG)
+
+    def _draw_map(self, console):
+        game = self.game
+        local = game.local_map
+        cam_x, cam_y = _camera(game.player["x"], game.player["y"], local["width"], local["height"])
+        cfg = slice_config()
+        for row in range(MAP_HEIGHT):
+            for col in range(MAP_WIDTH):
+                x = cam_x + col
+                y = cam_y + row
+                sx = MAP_LEFT + col
+                sy = MAP_TOP + row
+                if not (0 <= x < local["width"] and 0 <= y < local["height"]):
+                    continue
+                terrain = local["terrain"][y][x]
+                colour = terrain_colour(terrain)
+                bg = tuple(c * 42 // 100 for c in colour)
+                fg = tuple(min(255, c * 55 // 100 + 110) for c in colour)
+                glyph = terrain_glyph(terrain)
+                if local["river"][y][x]:
+                    glyph = "~"
+                    fg = (170, 220, 255)
+                    bg = (28, 70, 130)
+                node = local["resources"][y][x]
+                if node is not None:
+                    info = cfg["resources"][node["kind"]]
+                    glyph = info["glyph"]
+                    fg = tuple(info["colour"])
+                    if info.get("background"):
+                        bg = tuple(info["background"])
+                if x == local["home_x"] and y == local["home_y"]:
+                    glyph = cfg["settlement_glyph"]
+                    fg = tuple(cfg["settlement_colour"])
+                    bg = tuple(cfg["settlement_background"])
+                console.ch[sy, sx] = ord(glyph)
+                console.fg[sy, sx] = fg
+                console.bg[sy, sx] = bg
+        for enemy in local["enemies"]:
+            if enemy["hp"] <= 0:
+                continue
+            sx = MAP_LEFT + enemy["x"] - cam_x
+            sy = MAP_TOP + enemy["y"] - cam_y
+            if MAP_LEFT <= sx < MAP_LEFT + MAP_WIDTH and MAP_TOP <= sy < MAP_TOP + MAP_HEIGHT:
+                info = cfg["enemies"][enemy["kind"]]
+                console.ch[sy, sx] = ord(info["glyph"])
+                console.fg[sy, sx] = tuple(info["colour"])
+                if info.get("background"):
+                    console.bg[sy, sx] = tuple(info["background"])
+        px = MAP_LEFT + game.player["x"] - cam_x
+        py = MAP_TOP + game.player["y"] - cam_y
+        if MAP_LEFT <= px < MAP_LEFT + MAP_WIDTH and MAP_TOP <= py < MAP_TOP + MAP_HEIGHT:
+            console.ch[py, px] = ord(cfg["player_glyph"])
+            console.fg[py, px] = tuple(cfg["player_colour"])
+        place = f"Near {self.settlement.name}"
+        if self.game.at_home():
+            place = f"Home - {self.settlement.name}"
+        if self.game.screen == "settlement":
+            place = f"{self.settlement.name} - Visiting"
+        self._draw_frame(console, f"House {self.game.house_name}", place)
+        if self.game.screen == "settlement":
+            self._draw_settlement_panel(console)
+        elif self.game.screen == "obituary":
+            self._draw_obituary_panel(console)
+        else:
+            self._draw_panel(console)
+        self._print_log(console, self.game.log)
+        self._print_local_legend(console)
+        hints = "Arrows/WASD/numpad Move  G Gather  F Flee  H Family  Esc Quit"
+        if self.game.screen == "settlement":
+            hints = "↑/↓ Choose  Enter Open  S Sell  Esc Leave  H Family  F1 Help"
+            if self.buy_open:
+                hints = "1-4 Buy item  Enter Buy  Esc Back"
+        if self.game.screen == "obituary" and self.game.line_ended:
+            hints = "Enter Start house  F5 Surname  H Family  Esc Back"
+        console.print(1, FOOTER_ROW, clip(hints, WINDOW_COLUMNS - 2), fg=TEXT, bg=STATUS_BG)
+
+    def _draw_frame(self, console, right, middle):
+        console.draw_rect(0, 0, WINDOW_COLUMNS, 1, ord(" "), bg=STATUS_BG)
+        console.print(1, 0, clip(f"[1 LOCAL]  {middle}", 56), fg=HEADING, bg=STATUS_BG)
+        console.print(60, 0, clip(right, 35), fg=TEXT, bg=STATUS_BG)
+        console.draw_rect(0, 47, WINDOW_COLUMNS, 1, ord("─"), fg=(70, 70, 88), bg=PANEL_BG)
+        console.ch[47, 58] = ord("┼")
+        console.draw_rect(0, LOG_TOP, WINDOW_COLUMNS, LOG_ROWS, ord(" "), bg=PANEL_BG)
+        console.draw_rect(0, FOOTER_ROW, WINDOW_COLUMNS, 1, ord(" "), bg=STATUS_BG)
+        console.draw_rect(58, 1, 1, MAP_HEIGHT, ord("│"), fg=(70, 70, 88), bg=PANEL_BG)
+
+    def _draw_panel(self, console):
+        p = self.game.player
+        cfg = slice_config()
+        console.draw_rect(PANEL_LEFT, 1, PANEL_WIDTH, MAP_HEIGHT, ord(" "), bg=PANEL_BG)
+        tabs = "[Overview]  C Details  I Inventory"
+        if self.panel_mode == "details":
+            tabs = " Overview  [C Details]  I Inventory"
+        elif self.panel_mode == "inventory":
+            tabs = " Overview   C Details  [I Inventory]"
+        lines = [
+            tabs,
+            f"{p['name']} {self.game.house_name}",
+            f"House {self.game.house_name} | Generation {self.game.generation}",
+            "────────────────────────────────────",
+            f"HP     {_bar(p['hp'], p['max_hp'])} {p['hp']}/{p['max_hp']}",
+            f"Hunger {_bar(self.game.hunger_meter(), 20, 20)} {self.game.hunger_meter()}/20",
+            f"Age {p['age']:<12} Coin {p['coin']}",
+            f"Reputation {p['reputation']}",
+            "────────────────────────────────────",
+            f"INVENTORY          Weight {self.game.carried_weight()}/{self.game.weight_limit()}",
+        ]
+        kinds = list(cfg["resources"].items())
+        lines.append(
+            f"{kinds[0][1]['glyph']} {kinds[0][1]['name']} {p['inventory'][kinds[0][0]]:<4} "
+            f"{kinds[1][1]['glyph']} {kinds[1][1]['name']} {p['inventory'][kinds[1][0]]}"
+        )
+        lines.append(
+            f"{kinds[2][1]['glyph']} {kinds[2][1]['name']} {p['inventory'][kinds[2][0]]:<4} "
+            f"{kinds[3][1]['glyph']} {kinds[3][1]['name']} {p['inventory'][kinds[3][0]]}"
+        )
+        lines.append(f"{kinds[4][1]['glyph']} {kinds[4][1]['name']} {p['inventory'][kinds[4][0]]:<4} Food {p['food']}")
+        tool = "Iron axe" if p["has_tool"] else "Old axe"
+        weapon = "Short sword" if p["has_weapon"] else "Knife"
+        lines.append(f"Tool: {tool}     Bandage {p['bandages']}")
+        lines.append(f"Weapon: {weapon}")
+        lines.append("────────────────────────────────────")
+        if self.panel_mode == "details":
+            trait = trait_by_name(p["trait"]) if p["trait"] else None
+            lines.extend([
+                "CHARACTER DETAILS",
+                "Human | Peasant",
+                f"Trait: {p['trait'] or 'None'}",
+            ])
+            if trait:
+                lines.append(clip(trait["flavour"], PANEL_WIDTH))
+                lines.append(clip(trait["effect"], PANEL_WIDTH))
+            lines.append(f"Gathering {p['gathering']} | Fighting {p['fighting']}")
+            lines.append("Marriage: Court/Marry at home")
+            if self.game.is_starving():
+                lines.append("Starving")
+        else:
+            lines.append(f"Gathering {p['gathering']}       Fighting {p['fighting']}")
+            lines.append(f"Trait: {p['trait'] or 'None'}")
+            if self.game.is_starving():
+                lines.append("Starving")
+            lines.append(f"Spouse: {p['spouse'] or 'None'}")
+            heir = p["child_name"] if p["has_child"] else "None yet"
+            lines.append(f"! Heir: {heir}" if not p["has_child"] else f"Heir: {heir}")
+            lines.append("────────────────────────────────────")
+            lines.append("GOAL")
+            lines.append("Gather goods, then sell them in")
+            lines.append(f"{self.settlement.name}.")
+            lines.append("Marry and raise a child for an heir.")
+            lines.append("────────────────────────────────────")
+            lines.append("NEARBY")
+            lines.extend(self._nearby_lines())
+            lines.append("────────────────────────────────────")
+            lines.append("ACTIONS")
+            lines.append("> Move: walk or bump to fight")
+            lines.append("  G Gather    E Eat    B Bandage")
+            lines.append("  F Flee    H Family    I Inventory")
+        self._print_panel(console, lines)
+
+    def _nearby_lines(self):
+        game = self.game
+        p = game.player
+        lines = []
+        node = game.local_map["resources"][p["y"]][p["x"]]
+        if node:
+            name = slice_config()["resources"][node["kind"]]["name"]
+            glyph = slice_config()["resources"][node["kind"]]["glyph"]
+            lines.append(f"{glyph} {name}           under player")
+        if game.at_home():
+            lines.append(f"{slice_config()['settlement_glyph']} {self.settlement.name}        here (home)")
+        nearest = None
+        best = 99
+        for enemy in game.local_map["enemies"]:
+            if enemy["hp"] <= 0:
+                continue
+            dist = max(abs(enemy["x"] - p["x"]), abs(enemy["y"] - p["y"]))
+            if dist < best:
+                best = dist
+                nearest = enemy
+        if nearest is not None and best <= game.sight_radius():
+            info = slice_config()["enemies"][nearest["kind"]]
+            lines.append(f"{info['glyph']} {info['name']:<16} {best} away")
+        elif not lines:
+            lines.append("No enemies nearby.")
+        return lines[:6]
+
+    def _draw_settlement_panel(self, console):
+        p = self.game.player
+        s = self.settlement
+        console.draw_rect(PANEL_LEFT, 1, PANEL_WIDTH, MAP_HEIGHT, ord(" "), bg=PANEL_BG)
+        choices = [
+            ("> Sell" if self.settlement_index == 0 else "  Sell", "   Sell gathered resources"),
+            ("> Buy" if self.settlement_index == 1 else "  Buy", "   Food, tool, weapon, bandage"),
+            ("> Rest" if self.settlement_index == 2 else "  Rest", "   Restore HP; passes 1 day"),
+            ("> Court/Marry" if self.settlement_index == 3 else "  Court/Marry", "   Needs coin and reputation"),
+            ("> Leave settlement" if self.settlement_index == 4 else "  Leave settlement", "   Return to the local map"),
+        ]
+        marry = "+ Ready to marry" if (
+            not p["married"]
+            and p["coin"] >= slice_config()["marriage"]["coin_cost"]
+            and p["reputation"] >= self.game.marriage_reputation_needed()
+        ) else "x Not ready to marry"
+        lines = [
+            "[Visit]  Settlement  Tile",
+            f"{slice_config()['settlement_glyph']} {s.name}",
+            f"{s.tier_name}",
+            f"Population: {int(s.population)}",
+            f"Buildings: {', '.join(s.buildings) if s.buildings else 'none'}",
+            f"Happiness: {int(s.happiness)}/100",
+            "────────────────────────────────────",
+            f"Coin {p['coin']:<12} Reputation {p['reputation']}",
+            f"HP {p['hp']}/{p['max_hp']:<10} Hunger {self.game.hunger_meter()}/20",
+        ]
+        if self.game.is_starving():
+            lines.append("Starving")
+        lines.extend([
+            f"Weight {self.game.carried_weight()}/{self.game.weight_limit()}",
+            "────────────────────────────────────",
+        ])
+        for title, detail in choices:
+            lines.append(title)
+            lines.append(clip(detail, PANEL_WIDTH))
+        lines.append(f"   {marry}")
+        lines.append("────────────────────────────────────")
+        lines.append("FAMILY")
+        lines.append(f"Spouse: {p['spouse'] or 'None'}")
+        lines.append("! Heir: None yet" if not p["has_child"] else f"Heir: {p['child_name']}")
+        lines.append("────────────────────────────────────")
+        lines.append("GOAL")
+        lines.append("Sell your goods and buy food.")
+        lines.append("D food  T tool  W weapon  B bandage")
+        self._print_panel(console, lines)
+        # Visiting notice over the map, as in the wireframe.
+        left, top, width, height = 10, 15, 38, 6
+        console.draw_frame(left, top, width, height, fg=HEADING, bg=(16, 14, 12))
+        console.print(left + 2, top + 1, clip(f"You are visiting {s.name}.", width - 4), fg=TEXT, bg=(16, 14, 12))
+        console.print(left + 2, top + 2, "Choose from the menu on the right.", fg=TEXT, bg=(16, 14, 12))
+        console.print(left + 2, top + 3, "Esc or Leave: back to the local map.", fg=MUTED, bg=(16, 14, 12))
+        if self.court_open:
+            self._draw_court(console)
+        if self.buy_open:
+            self._draw_buy(console)
+
+    def _draw_court(self, console):
+        candidates = self.game.court_candidates_ready()
+        left, top, width, height = 8, 10, 42, 12
+        console.draw_frame(left, top, width, height, fg=HEADING, bg=(16, 14, 12))
+        console.print(left + 2, top + 1, "COURT / MARRY", fg=HEADING, bg=(16, 14, 12))
+        console.print(left + 2, top + 2, "Choose a candidate:", fg=TEXT, bg=(16, 14, 12))
+        for i, person in enumerate(candidates[:3]):
+            mark = ">" if i == self.court_index else " "
+            line = f"{mark} {i + 1}  {person['name']}  {person['trait']}"
+            console.print(left + 2, top + 4 + i, clip(line, width - 4), fg=TEXT, bg=(16, 14, 12))
+        console.print(left + 2, top + 8, "1-3 or Enter to marry. Esc cancels.", fg=MUTED, bg=(16, 14, 12))
+
+    def _draw_buy(self, console):
+        game = self.game
+        prices = (
+            ("Food", game.buy_price(slice_config()["economy"]["food_price"])),
+            ("Better tool", game.buy_price(slice_config()["economy"]["tool_price"])),
+            ("Weapon", game.buy_price(slice_config()["economy"]["weapon_price"])),
+            ("Bandage", game.buy_price(slice_config()["economy"]["bandage_price"])),
+        )
+        left, top, width, height = 8, 10, 42, 12
+        console.draw_frame(left, top, width, height, fg=HEADING, bg=(16, 14, 12))
+        console.print(left + 2, top + 1, "BUY", fg=HEADING, bg=(16, 14, 12))
+        console.print(left + 2, top + 2, "Choose an item:", fg=TEXT, bg=(16, 14, 12))
+        for i, (name, price) in enumerate(prices):
+            mark = ">" if i == self.buy_index else " "
+            line = f"{mark} {i + 1}  {name}  {price} coin"
+            console.print(left + 2, top + 4 + i, clip(line, width - 4), fg=TEXT, bg=(16, 14, 12))
+        console.print(left + 2, top + 9, "1-4 or Enter to buy. Esc cancels.", fg=MUTED, bg=(16, 14, 12))
+
+    def _draw_confirm_quit(self, console):
+        left, top, width, height = 18, 20, 44, 6
+        console.draw_frame(left, top, width, height, fg=HEADING, bg=(16, 14, 12))
+        console.print(left + 2, top + 1, "Quit to the title?", fg=HEADING, bg=(16, 14, 12))
+        console.print(left + 2, top + 2, "The autosave is kept.", fg=TEXT, bg=(16, 14, 12))
+        console.print(left + 2, top + 3, "Y quit    N stay", fg=MUTED, bg=(16, 14, 12))
+
+    def _draw_obituary(self, console):
+        self._draw_obituary_panel(console)
+
+    def _draw_obituary_panel(self, console):
+        obit = self.game.obituary or {}
+        left, top, width, height = 4, 3, 50, 28
+        console.draw_frame(left, top, width, height, fg=HEADING, bg=(16, 14, 12))
+        title = "YOUR LINE HAS ENDED" if self.game.line_ended else "OBITUARY"
+        console.print(left + 2, top + 1, title, fg=HEADING, bg=(16, 14, 12))
+        console.print(left + 2, top + 3, clip(f"{obit.get('name', '')} {self.game.house_name}", width - 4), fg=TEXT, bg=(16, 14, 12))
+        console.print(left + 2, top + 4, f"House {self.game.house_name} | Generation {obit.get('generation', 1)}", fg=TEXT, bg=(16, 14, 12))
+        console.print(left + 2, top + 6, f"Age at death: {obit.get('age', 0)}", fg=TEXT, bg=(16, 14, 12))
+        console.print(left + 2, top + 7, clip(f"Cause: {obit.get('cause', '')}", width - 4), fg=TEXT, bg=(16, 14, 12))
+        _print_wrapped(console, left + 2, top + 9, obit.get("text", ""), width - 4, bg=(16, 14, 12))
+        console.print(left + 2, top + 16, "DEEDS", fg=HEADING, bg=(16, 14, 12))
+        console.print(left + 2, top + 17, f"Resources gathered: {self.game.gathered_count}", fg=TEXT, bg=(16, 14, 12))
+        console.print(left + 2, top + 18, f"Enemies defeated: {self.game.kills}", fg=TEXT, bg=(16, 14, 12))
+        console.print(left + 2, top + 19, clip(f"Noted: {obit.get('deed', '')}", width - 4), fg=TEXT, bg=(16, 14, 12))
+        console.print(left + 2, top + 21, f"Coin left: {obit.get('coin', 0)}", fg=TEXT, bg=(16, 14, 12))
+        console.print(left + 2, top + 22, f"House Legacy: {self.game.legacy}", fg=TEXT, bg=(16, 14, 12))
+        console.print(left + 2, top + 24, "H View family tree", fg=MUTED, bg=(16, 14, 12))
+
+        console.draw_rect(PANEL_LEFT, 1, PANEL_WIDTH, MAP_HEIGHT, ord(" "), bg=PANEL_BG)
+        if self.game.line_ended:
+            lines = [
+                "YOUR LINE HAS ENDED",
+                "────────────────────────────────────",
+                f"House {self.game.house_name} has no heir.",
+                "This run is over.",
+                "────────────────────────────────────",
+                f"GENERATIONS: {len(self.game.family)}",
+            ]
+            for person in self.game.family[-6:]:
+                lines.append(f"{person['generation']} {person['name']} {self.game.house_name}")
+            lines.extend([
+                f"Final Legacy: {self.game.legacy}",
+                "────────────────────────────────────",
+                "> Start a new house",
+                "  View family tree",
+            ])
+        else:
+            heir = self.game.pending_heir or {}
+            items = heir.get("items") or {}
+            gear = inherited_item_text(items)
+            lines = [
+                "SUCCESSION",
+                "────────────────────────────────────",
+                "YOUR HEIR",
+                f"{heir.get('name', '')} {self.game.house_name}",
+                f"Child of {obit.get('name', '')} | Age 16",
+                f"Human | Generation {heir.get('generation', 2)}",
+                "────────────────────────────────────",
+                "INHERITANCE",
+                f"Coin: {heir.get('coin', 0)} (50% of {obit.get('coin', 0)})",
+                "All items, carried and stored:",
+                *(_wrap_panel(gear)),
+                f"Reputation: {heir.get('reputation', 0)} (50%)",
+                "Skills reset to base.",
+                f"+1 {heir.get('taught_skill', 'gathering')} from a parent",
+                f"Trait: {heir.get('trait', '')}",
+                "────────────────────────────────────",
+                "CONTINUES AT HOME",
+                f"{slice_config()['settlement_glyph']} {self.settlement.name}",
+                "────────────────────────────────────",
+                f"> Continue as {heir.get('name', '')}",
+                "  View family tree",
+                "",
+                "Death is permanent.",
+                "Your house has been autosaved.",
+            ]
+        self._print_panel(console, lines)
+
+    def _draw_family(self, console):
+        console.clear()
+        self._draw_frame(console, f"HOUSE {self.game.house_name}", "FAMILY TREE")
+        console.draw_rect(0, 1, 58, MAP_HEIGHT, ord(" "), bg=(12, 10, 8))
+        console.print(2, 2, f"FAMILY TREE - House {self.game.house_name}", fg=HEADING)
+        console.print(2, 3, "Ancestors at the top; latest heir at the bottom.", fg=MUTED)
+        people = list(self.game.family)
+        if self.game.player and self.game.player["alive"]:
+            people.append({
+                "name": self.game.player["name"],
+                "generation": self.game.generation,
+                "age": self.game.player["age"],
+                "born_age": self.game.player["born_age"],
+                "trait": self.game.player["trait"],
+                "spouse": self.game.player["spouse"],
+                "cause": None,
+                "alive": True,
+            })
+        if people:
+            self.family_index = min(self.family_index, len(people) - 1)
+        row = 5
+        for i, person in enumerate(people[:6]):
+            mark = ">" if i == self.family_index else " "
+            if person.get("alive"):
+                status = f"{mark} {person['generation']}  @ {person['name']} {self.game.house_name}  [You]"
+                detail = f"     Age {person['age']} | {person.get('trait') or 'None'} | Alive"
+            else:
+                status = f"{mark} {person['generation']}  † {person['name']} {self.game.house_name}"
+                detail = f"     Age {person.get('born_age', 16)}-{person['age']} | {person.get('trait') or 'None'} | {person.get('cause', '')}"
+            console.print(2, row, clip(status, 54), fg=TEXT)
+            console.print(2, row + 1, clip(detail, 54), fg=MUTED)
+            console.print(2, row + 2, f"     Spouse: {person.get('spouse') or 'None'}", fg=MUTED)
+            if i < len(people) - 1:
+                console.print(2, row + 3, "     |", fg=MUTED)
+                console.print(2, row + 4, "     v", fg=MUTED)
+            row += 6
+        heir_line = "Heir: None yet"
+        if self.game.player and self.game.player["has_child"]:
+            heir_line = f"Heir: {self.game.player['child_name']}"
+        console.print(2, 42, heir_line, fg=TEXT)
+        console.print(2, 45, "↑/↓ Select    H / Esc Back", fg=MUTED)
+
+        selected = people[self.family_index] if people else None
+        lines = [
+            f"HOUSE {self.game.house_name}",
+            f"Home: {slice_config()['settlement_glyph']} {self.settlement.name}",
+            f"Generation {self.game.generation}",
+            f"Legacy {self.game.legacy}",
+            "────────────────────────────────────",
+            "SELECTED PERSON",
+        ]
+        if selected:
+            lines.append(f"{selected['name']} {self.game.house_name}")
+            state = "Alive" if selected.get("alive") else "† Dead"
+            lines.append(f"Generation {selected['generation']} | {state}")
+            lines.append("Human")
+            if selected.get("cause"):
+                lines.append(clip(f"Cause: {selected['cause']}", PANEL_WIDTH))
+            lines.append("────────────────────────────────────")
+            lines.append(f"Trait: {selected.get('trait') or 'None'}")
+            lines.append("────────────────────────────────────")
+            lines.append("SPOUSE")
+            lines.append(selected.get("spouse") or "None")
+        lines.append("────────────────────────────────────")
+        lines.append("> Back to previous screen")
+        lines.append("Esc Back")
+        self._print_panel(console, lines)
+        self._print_log(console, self.game.log)
+        self._print_local_legend(console)
+        console.print(1, FOOTER_ROW, "↑/↓ Choose person  H / Esc Back  M Mute", fg=TEXT, bg=STATUS_BG)
+
+    def _print_panel(self, console, lines):
+        console.draw_rect(PANEL_LEFT, 1, PANEL_WIDTH, MAP_HEIGHT, ord(" "), bg=PANEL_BG)
+        for i, line in enumerate(lines[:MAP_HEIGHT]):
+            colour = HEADING if i == 0 or str(line).startswith(">") else TEXT
+            console.print(PANEL_LEFT, 1 + i, clip(str(line), PANEL_WIDTH), fg=colour, bg=PANEL_BG)
+
+    def _print_log(self, console, entries):
+        console.print(1, LOG_TOP, "MESSAGE LOG", fg=HEADING, bg=PANEL_BG)
+        shown = list(entries)[-4:]
+        for i, line in enumerate(shown):
+            colour = (255, 180, 120) if str(line).startswith("!") else TEXT
+            console.print(1, LOG_TOP + 1 + i, clip(str(line), 56), fg=colour, bg=PANEL_BG)
+
+    def _print_legend(self, console, title, lines):
+        console.print(PANEL_LEFT, LOG_TOP, clip(f"LEGEND: {title}", PANEL_WIDTH), fg=HEADING, bg=PANEL_BG)
+        for i, line in enumerate(lines[:4]):
+            console.print(PANEL_LEFT, LOG_TOP + 1 + i, clip(line, PANEL_WIDTH), fg=TEXT, bg=PANEL_BG)
+
+    def _print_local_legend(self, console):
+        cfg = slice_config()
+        self._print_legend(console, "LOCAL", [
+            f"{cfg['resources']['wood']['glyph']} Wood  {cfg['resources']['stone']['glyph']} Stone  {cfg['resources']['herbs']['glyph']} Herbs  {cfg['resources']['ore']['glyph']} Ore",
+            f"{cfg['resources']['meat_hide']['glyph']} Meat/Hide  @ You  {cfg['settlement_glyph']} {self.settlement.name}",
+            "w Wolf  h Bandit  B Blighted Boar",
+            "T Woods . Grass n Hills ~ River",
+        ])
+
+    def _draw_world_home(self, console):
+        """Draw a world-map window around the chosen home."""
+        world = self.world
+        cx, cy = self.settlement.x, self.settlement.y
+        cam_x = max(0, min(cx - MAP_WIDTH // 2, max(0, world.width - MAP_WIDTH)))
+        cam_y = max(0, min(cy - MAP_HEIGHT // 2, max(0, world.height - MAP_HEIGHT)))
+        from charter_and_cinders.world import TERRAIN_TYPES
+        for row in range(MAP_HEIGHT):
+            for col in range(MAP_WIDTH):
+                x = cam_x + col
+                y = cam_y + row
+                if not (0 <= x < world.width and 0 <= y < world.height):
+                    continue
+                terrain = TERRAIN_TYPES[int(world.terrain[y, x])]
+                colour = tuple(terrain["colour"])
+                bg = tuple(c * 42 // 100 for c in colour)
+                fg = tuple(min(255, c * 55 // 100 + 110) for c in colour)
+                glyph = terrain["symbol"]
+                if world.river[y, x]:
+                    glyph = "~"
+                    fg = (170, 220, 255)
+                console.ch[MAP_TOP + row, MAP_LEFT + col] = ord(glyph)
+                console.fg[MAP_TOP + row, MAP_LEFT + col] = fg
+                console.bg[MAP_TOP + row, MAP_LEFT + col] = bg
+        sx = MAP_LEFT + cx - cam_x
+        sy = MAP_TOP + cy - cam_y
+        if MAP_LEFT <= sx < MAP_LEFT + MAP_WIDTH and MAP_TOP <= sy < MAP_TOP + MAP_HEIGHT:
+            console.ch[sy, sx] = ord(_tier_glyph(self.settlement.tier))
+            console.fg[sy, sx] = (225, 205, 160)
+            if sx > MAP_LEFT:
+                console.ch[sy, sx - 1] = ord(">")
+                console.fg[sy, sx - 1] = HEADING
+
+    def _draw_help(self, console):
+        lines = [
+            "SLICE HELP  [F1]",
+            "",
+            "Arrows / WASD / numpad      move",
+            "G                           gather",
+            "Bump an enemy               attack",
+            "Enter                       settlement menu",
+            "I                           inventory",
+            "F                           flee",
+            "H                           family tree",
+            "E                           eat food",
+            "Esc                         back",
+            "",
+            "In the village: S sell, D food, T tool,",
+            "W weapon, B bandage, R rest, C marry.",
+            "",
+            "F1 or Esc closes this help.",
+        ]
+        left, top, width = 20, 10, 52
+        console.draw_frame(left, top, width, len(lines) + 2, fg=HEADING, bg=(10, 10, 16))
+        for i, line in enumerate(lines):
+            colour = HEADING if i == 0 else TEXT
+            console.print(left + 2, top + 1 + i, clip(line, width - 4), fg=colour, bg=(10, 10, 16))
+
+
+def run_slice(seed=42, settlement=None, world=None, settlements=None,
+              max_frames=None, keys_for_test=None, text_for_test=None):
+    """Open the slice window. Test arguments stop the loop early."""
+    viewer = SliceViewer(seed=seed, settlement=settlement, world=world, settlements=settlements)
+    tileset = load_tileset()
+    window_w, window_h = starting_window_size()
+    audio.init_audio()
+    keys = tcod.event.KeySym
+    flags = tcod.sdl.video.WindowFlags.RESIZABLE
+    with tcod.context.new(width=window_w, height=window_h, tileset=tileset,
+                          title="Charter & Cinders — Play a life",
+                          sdl_window_flags=flags) as context:
+        console = tcod.console.Console(WINDOW_COLUMNS, WINDOW_ROWS)
+        frames = 0
+        running = True
+        while running:
+            viewer.draw(console)
+            present_console(context, console)
+            frames += 1
+            if max_frames is not None and frames >= max_frames:
+                break
+            if keys_for_test is not None:
+                if keys_for_test:
+                    events = [tcod.event.KeyDown(
+                        scancode=tcod.event.Scancode.UNKNOWN,
+                        sym=keys_for_test.pop(0),
+                        mod=tcod.event.Modifier(0),
+                    )]
+                else:
+                    events = []
+                    if max_frames is None:
+                        break
+            else:
+                events = tcod.event.wait(0.05)
+            for event in events:
+                event = context.convert_event(event)
+                if isinstance(event, tcod.event.Quit):
+                    running = False
+                    break
+                if isinstance(event, tcod.event.TextInput):
+                    viewer.handle_text(event.text)
+                    continue
+                if not isinstance(event, tcod.event.KeyDown):
+                    continue
+                running = viewer.handle_key(event.sym, keys) and running
+            if text_for_test:
+                viewer.handle_text(text_for_test)
+                text_for_test = None
+    audio.play_music("title")
+    return viewer
+
+
+def _direction_for_key(key, keys):
+    """Map movement keys. Vi keys are unused: H is Family and L is unused."""
+    mapping = {
+        keys.UP: "n", keys.DOWN: "s", keys.LEFT: "w", keys.RIGHT: "e",
+        keys.W: "n", keys.S: "s", keys.A: "w", keys.D: "e",
+        keys.KP_8: "n", keys.KP_2: "s", keys.KP_4: "w", keys.KP_6: "e",
+    }
+    return mapping.get(key)
+
+
+def _camera(px, py, map_w, map_h):
+    cam_x = px - MAP_WIDTH // 2
+    cam_y = py - MAP_HEIGHT // 2
+    cam_x = max(0, min(cam_x, max(0, map_w - MAP_WIDTH)))
+    cam_y = max(0, min(cam_y, max(0, map_h - MAP_HEIGHT)))
+    return cam_x, cam_y
+
+
+def _settlement_from_save(settlements, data):
+    info = data.get("settlement", {})
+    for settlement in settlements:
+        if settlement.id == info.get("id"):
+            return settlement
+    return settlement_at(settlements, info.get("x", -1), info.get("y", -1))
+
+
+def _just_fought(game):
+    if not game.log:
+        return False
+    last = game.log[-1]
+    return last.startswith("You hit") or "hits you" in last
+
+
+def _print_wrapped(console, x, y, text, width, bg=None):
+    words = str(text).split()
+    line = ""
+    row = y
+    for word in words:
+        trial = word if not line else line + " " + word
+        if len(trial) > width:
+            if bg is None:
+                console.print(x, row, line, fg=TEXT)
+            else:
+                console.print(x, row, line, fg=TEXT, bg=bg)
+            row += 1
+            line = word
+        else:
+            line = trial
+    if line:
+        if bg is None:
+            console.print(x, row, line, fg=TEXT)
+        else:
+            console.print(x, row, line, fg=TEXT, bg=bg)
+
+
+def inherited_item_text(items):
+    """Name every inherited stack, with counts, for the succession panel."""
+    items = items or {}
+    inventory = items.get("inventory") or {}
+    parts = []
+    for kind, info in slice_config()["resources"].items():
+        count = int(inventory.get(kind, 0))
+        if count:
+            parts.append(f"{count} {info['name'].lower()}")
+    food = int(items.get("food", 0))
+    if food:
+        parts.append(f"{food} food")
+    bandages = int(items.get("bandages", 0))
+    if bandages == 1:
+        parts.append("bandage")
+    elif bandages > 1:
+        parts.append(f"{bandages} bandages")
+    if items.get("has_tool"):
+        parts.append("tool")
+    if items.get("has_weapon"):
+        parts.append("weapon")
+    return ", ".join(parts) if parts else "none"
+
+
+def _wrap_panel(text):
+    """Split a long panel line so the 36-cell column does not clip it."""
+    words = str(text).split()
+    lines = []
+    current = ""
+    for word in words:
+        trial = word if not current else current + " " + word
+        if len(trial) > PANEL_WIDTH:
+            if current:
+                lines.append(current)
+            current = word
+        else:
+            current = trial
+    if current:
+        lines.append(current)
+    return lines or ["none"]
+
+
+def slice_story_surnames():
+    return list(slice_story().get("surnames", []))
+
+
+def game_meter(game):
+    return game.hunger_meter()
+
+
+def _bar(value, maximum, width=10):
+    maximum = max(1, int(maximum))
+    filled = max(0, min(width, int(round(width * float(value) / maximum))))
+    return "[" + "#" * filled + "-" * (width - filled) + "]"
+
+
+def _tier_glyph(tier):
+    return {"hamlet": "∙", "village": "o", "town": "O", "city": "☼", "capital": "Ω"}.get(tier, "o")
+
+
+# Imported by the world viewer when the player chooses Play a life.
+__all__ = ["SliceViewer", "run_slice"]

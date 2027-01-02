@@ -74,6 +74,10 @@ Thumbs.db
 # Generated game output
 output-images/
 
+# Slice autosave, written beside the working folder
+slice_autosave.json
+slice_autosave.json.bak
+
 # PyInstaller leftovers besides build/ and dist/
 *.manifest
 packaging/charter.ico

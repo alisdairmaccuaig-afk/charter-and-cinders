@@ -1,0 +1,220 @@
+{
+  "_note": "Tunables for the first playable slice. Change numbers here, not in the code. Glyphs and colours come from the Lead Artist. Trait numbers come from the game designer.",
+  "map_width": 96,
+  "map_height": 54,
+  "seconds_per_action": 0.4,
+  "playable_tiers": ["hamlet", "village"],
+  "player_glyph": "@",
+  "player_colour": [255, 235, 180],
+  "settlement_glyph": "o",
+  "settlement_colour": [225, 205, 160],
+  "settlement_background": [30, 25, 20],
+  "time": {
+    "hours_per_day": 24,
+    "days_per_season": 4,
+    "age_per_season": 1,
+    "move_hours": 1,
+    "gather_hours": 2,
+    "attack_hours": 1,
+    "wait_hours": 1,
+    "eat_hours": 1,
+    "trade_hours": 1,
+    "rest_hours": 24,
+    "marry_hours": 8,
+    "flee_hours": 1
+  },
+  "player": {
+    "start_age": 16,
+    "start_hp": 20,
+    "start_hunger": 48,
+    "max_hunger": 48,
+    "hunger_meter_segments": 20,
+    "start_coin": 2,
+    "start_gathering": 1,
+    "start_fighting": 1,
+    "start_reputation": 0,
+    "weight_limit": 22,
+    "unarmed_damage": 1,
+    "start_weapon_damage": 2,
+    "flee_chance_percent": 90,
+    "sight_radius": 8
+  },
+  "hunger": {
+    "drain_per_hour": 1,
+    "starve_at": 0,
+    "starve_damage_per_turn": 1,
+    "food_restore": 24,
+    "food_weight": 1,
+    "starting_food": 0
+  },
+  "ageing": {
+    "old_age_start": 50,
+    "old_age_base_chance_percent": 10,
+    "old_age_chance_per_year_percent": 5,
+    "old_age_max_chance_percent": 90
+  },
+  "skills": {
+    "gathering_xp_per_action": 1,
+    "fighting_xp_per_hit": 1,
+    "xp_per_level": 6,
+    "max_level": 8,
+    "gather_bonus_per_level": 1,
+    "fight_bonus_per_level": 1
+  },
+  "combat": {
+    "damage_roll": 1,
+    "minimum_damage": 1
+  },
+  "economy": {
+    "food_price": 2,
+    "tool_price": 12,
+    "weapon_price": 16,
+    "bandage_price": 5,
+    "bandage_heal": 8,
+    "bandage_weight": 1,
+    "tool_weight": 2,
+    "weapon_weight": 2,
+    "tool_gather_bonus": 1,
+    "better_weapon_damage": 4,
+    "sell_prices": {
+      "wood": 2,
+      "stone": 2,
+      "herbs": 3,
+      "meat_hide": 3,
+      "ore": 4
+    },
+    "weights": {
+      "wood": 2,
+      "stone": 3,
+      "herbs": 1,
+      "meat_hide": 2,
+      "ore": 3,
+      "food": 1
+    },
+    "reputation_per_sale": 2,
+    "reputation_first_sale_bonus": 3,
+    "reputation_bandit_kill": 4,
+    "reputation_boar_kill": 6,
+    "reputation_per_rest": 0,
+    "sell_deed_count": 50
+  },
+  "marriage": {
+    "coin_cost": 14,
+    "reputation_needed": 5,
+    "child_chance_per_season": 0.058,
+    "candidate_count": 3
+  },
+  "succession": {
+    "inherit_coin_percent": 50,
+    "inherit_reputation_percent": 50,
+    "taught_skill_bonus": 1,
+    "fresh_trait_percent": 20,
+    "heir_start_age": 16
+  },
+  "gathering": {
+    "base_yield": 4,
+    "tile_charges": 4,
+    "spawn_percent": {
+      "wood": 28,
+      "stone": 22,
+      "herbs": 18,
+      "meat_hide": 16,
+      "ore": 12
+    }
+  },
+  "terrain_resources": {
+    "woods": ["wood", "herbs", "meat_hide"],
+    "taiga": ["wood", "meat_hide"],
+    "deep_jungle": ["wood", "herbs"],
+    "grassland": ["herbs", "meat_hide"],
+    "farmland": ["herbs"],
+    "savannah": ["meat_hide", "herbs"],
+    "steppe": ["meat_hide"],
+    "hills": ["stone", "ore"],
+    "mountains": ["stone", "ore"],
+    "desert": ["stone"],
+    "coastal_desert": ["stone"],
+    "polar": ["meat_hide"],
+    "river": ["herbs"]
+  },
+  "mapgen": {
+    "neighbour_mix_percent": 35,
+    "river_percent_if_world_river": 18,
+    "settlement_clear_radius": 3,
+    "enemy_min_distance": 12
+  },
+  "enemy_counts": {
+    "wolf": 4,
+    "bandit": 2,
+    "blighted_boar": 1
+  },
+  "resources": {
+    "wood": {"name": "Wood", "glyph": "≡", "colour": [185, 130, 75], "background": [24, 20, 18]},
+    "stone": {"name": "Stone", "glyph": "■", "colour": [165, 160, 150], "background": [24, 20, 18]},
+    "herbs": {"name": "Herbs", "glyph": "♣", "colour": [110, 200, 95], "background": [24, 20, 18]},
+    "meat_hide": {"name": "Meat/Hide", "glyph": "§", "colour": [205, 120, 95], "background": [24, 20, 18]},
+    "ore": {"name": "Ore", "glyph": "♦", "colour": [215, 135, 60], "background": [24, 20, 18]}
+  },
+  "enemies": {
+    "wolf": {
+      "name": "Wolf",
+      "glyph": "w",
+      "colour": [180, 180, 190],
+      "background": [24, 20, 18],
+      "hp": 12,
+      "damage": 5,
+      "speed": 2,
+      "aggro": 1,
+      "coin_drop": 0
+    },
+    "bandit": {
+      "name": "Bandit",
+      "glyph": "h",
+      "colour": [235, 95, 80],
+      "background": [24, 20, 18],
+      "hp": 12,
+      "damage": 6,
+      "speed": 1,
+      "aggro": 4,
+      "coin_drop": 6
+    },
+    "blighted_boar": {
+      "name": "Blighted Boar",
+      "glyph": "B",
+      "colour": [175, 110, 235],
+      "background": [45, 20, 50],
+      "hp": 16,
+      "damage": 5,
+      "speed": 1,
+      "aggro": 5,
+      "coin_drop": 0
+    }
+  },
+  "traits": {
+    "Strong": {"carry_percent": 25, "fight_damage": 1},
+    "Keen-eyed": {"gather_percent": 25, "sight_bonus": 2},
+    "Frail": {"max_hp_percent": -20},
+    "Thrifty": {"sell_percent": 15, "buy_percent": -10},
+    "Hardy": {"hunger_drain_percent": -25},
+    "Charming": {"marriage_reputation_percent": -30},
+    "Reckless": {"fight_damage": 2, "flee_chance_delta": -20},
+    "Long-lived": {"old_age_start_bonus": 10}
+  },
+  "balance_targets": {
+    "combat_fights": 2000,
+    "wolf_win_percent": 80,
+    "bandit_win_percent": 50,
+    "boar_win_percent": 20,
+    "win_percent_slack": 10,
+    "starting_food_days": 3,
+    "food_days_slack": 1,
+    "bot_runs": 8,
+    "bot_max_generations": 4,
+    "bot_max_actions_per_life": 4000,
+    "heir_life_percent": 75,
+    "heir_life_percent_max": 85,
+    "min_life_minutes": 5,
+    "max_life_minutes": 8,
+    "balance_seeds": [42, 7, 3, 1, 11]
+  }
+}
