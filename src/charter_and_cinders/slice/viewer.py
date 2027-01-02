@@ -94,6 +94,7 @@ class SliceViewer:
         self.settlement = site
         try:
             self.game = SliceGame.from_dict(data, self.world, site)
+            alive = bool(self.game.player and self.game.player["alive"])
         except (KeyError, TypeError, ValueError):
             slice_save._quarantine_save(slice_save.default_save_path())
             self.save_data = None
@@ -103,7 +104,7 @@ class SliceViewer:
             return
         self.screen = self.game.screen
         self.message = "Loaded the saved house."
-        if self.game.player and self.game.player["alive"]:
+        if alive:
             audio.play_music("amb_local", fade_ms=0)
         elif self.game.screen == "obituary":
             audio.play_slice_sfx("death")

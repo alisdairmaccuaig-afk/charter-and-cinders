@@ -343,6 +343,17 @@ def test_corrupt_autosave_is_renamed_and_ignored(tmp_path):
     assert (tmp_path / "slice_autosave.json.bak").is_file()
 
 
+def test_incomplete_player_save_is_renamed_and_ignored(tmp_path):
+    game = _house(36)
+    path = tmp_path / "slice_autosave.json"
+    data = game.to_dict()
+    data["player"] = {"name": "x"}
+    save_game(data, path)
+    assert load_game(path) is None
+    assert not path.exists()
+    assert (tmp_path / "slice_autosave.json.bak").is_file()
+
+
 def test_heir_coin_half_rounds_up():
     assert half_up_percent(1, 50) == 1
     assert half_up_percent(3, 50) == 2
