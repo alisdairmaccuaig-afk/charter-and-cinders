@@ -17,6 +17,7 @@ from charter_and_cinders.slice.data import slice_config, slice_story
 from charter_and_cinders.slice.game import (
     half_up_percent,
     new_game,
+    next_house_seed,
     pick_settlement,
     simulate_fight,
 )
@@ -500,6 +501,118 @@ def test_birth_chance_allows_several_children_and_the_eldest_is_heir():
         assert heir["name"] == game.children[1]["name"]
     finally:
         marriage["child_chance_per_season"] = old_chance
+
+
+def test_first_house_keeps_the_cli_seed_and_later_houses_roll_a_fresh_one(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    from charter_and_cinders.slice.viewer import SliceViewer
+
+    first = SliceViewer(seed=42)
+    first.house_name = "Ashford"
+    first.start_new()
+    again = SliceViewer(seed=42)
+    again.house_name = "Ashford"
+    again.start_new()
+    assert first.game.house_seed == 42
+    assert again.game.house_seed == 42
+    assert first.game.player["name"] == again.game.player["name"]
+    assert first.game.player["trait"] == again.game.player["trait"]
+    assert first.game.local_map["enemies"] == again.game.local_map["enemies"]
+
+    first_name = first.game.player["name"]
+    first_trait = first.game.player["trait"]
+    first_enemies = list(first.game.local_map["enemies"])
+    first.game._die("starvation")
+    import tcod
+    keys = tcod.event.KeySym
+    first.handle_key(keys.RETURN, keys)
+    assert first.screen == "start"
+    assert first.house_seed() != 42
+    first.start_new()
+    assert first.game.house_seed == next_house_seed(42, 1)
+    assert first.game.house_seed != 42
+    replayed = (
+        first.game.player["name"] == first_name
+        and first.game.player["trait"] == first_trait
+        and first.game.local_map["enemies"] == first_enemies
+    )
+    assert replayed is False
+
+
+def test_save_missing_player_age_is_renamed_and_ignored(tmp_path):
+    game = _house(39)
+    path = tmp_path / "slice_autosave.json"
+    data = game.to_dict()
+    del data["player"]["age"]
+    save_game(data, path)
+    assert load_game(path) is None
+    assert not path.exists()
+    assert (tmp_path / "slice_autosave.json.bak").is_file()
+
+
+def test_save_missing_family_house_or_hints_is_renamed_and_ignored(tmp_path):
+    game = _house(40)
+    path = tmp_path / "slice_autosave.json"
+    for missing in ("family", "house_name", "hints_shown", "generation"):
+        data = game.to_dict()
+        del data[missing]
+        save_game(data, path)
+        assert load_game(path) is None
+        assert (tmp_path / "slice_autosave.json.bak").is_file()
+        bak = tmp_path / "slice_autosave.json.bak"
+        bak.unlink()
+
+
+def test_complete_slice_save_still_loads(tmp_path):
+    game = _house(45)
+    path = tmp_path / "slice_autosave.json"
+    save_game(game.to_dict(), path)
+    loaded = load_game(path)
+    assert loaded is not None
+    assert loaded["player"]["age"] == game.player["age"]
+    assert loaded["house_name"] == game.house_name
+    assert loaded["family"] == game.family
+    assert loaded["hints_shown"] == game.hints_shown
+
+
+def test_save_wrong_typed_player_age_is_renamed_and_ignored(tmp_path):
+    game = _house(41)
+    path = tmp_path / "slice_autosave.json"
+    data = game.to_dict()
+    data["player"]["age"] = "sixteen"
+    save_game(data, path)
+    assert load_game(path) is None
+    assert not path.exists()
+    assert (tmp_path / "slice_autosave.json.bak").is_file()
+
+
+def test_siblings_do_not_share_a_living_name():
+    game = _house(43)
+    marriage = game.cfg["marriage"]
+    old_chance = marriage["child_chance_per_season"]
+    try:
+        game.player["married"] = True
+        marriage["child_chance_per_season"] = 1
+        for _ in range(12):
+            game._maybe_birth()
+        names = [child["name"] for child in game.children if child.get("alive", True)]
+        assert len(names) == 12
+        assert len(names) == len(set(names))
+    finally:
+        marriage["child_chance_per_season"] = old_chance
+
+
+def test_newborn_gets_a_suffix_when_the_name_list_runs_out():
+    game = _house(44)
+    males = list(slice_story()["first_names"]["male"])
+    game.children = [{"name": name, "gender": "male", "alive": True} for name in males]
+    name = game._pick_child_name("male")
+    assert name not in males
+    assert name.endswith("the Younger") or "the Younger" in name
+    game.children.append({"name": name, "gender": "male", "alive": True})
+    second = game._pick_child_name("male")
+    assert second != name
+    assert second not in males
 
 
 def test_rest_eats_a_ration_and_starving_rest_does_not_heal():

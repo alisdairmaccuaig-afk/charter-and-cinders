@@ -21,11 +21,24 @@ DIRECTIONS = {
 
 def new_game(world, settlement, house_name, seed=None, rng=None):
     """Start a new house on this settlement's local map."""
+    if seed is None:
+        seed = world.seed
     if rng is None:
-        rng = random.Random(seed if seed is not None else world.seed)
+        rng = random.Random(seed)
     game = SliceGame(world, settlement, house_name, rng)
+    game.house_seed = seed
+    game.houses_started = 1
     game.start_first_life()
     return game
+
+
+def next_house_seed(seed, houses_started):
+    """Seed for the next house: previous seed plus how many houses have begun.
+
+    `--slice --seed N` still uses N for the first house. Later houses must
+    differ, so house 2 uses N+1, house 3 uses N+2, and so on.
+    """
+    return int(seed) + int(houses_started)
 
 
 def valid_settlements(settlements):
@@ -88,6 +101,10 @@ class SliceGame:
         self.starving_logged = False
         self.court_candidates = []
         self.children = []
+        # Filled in by new_game / from_dict. Used when a line ends and a
+        # fresh house needs a different seed from the one that just finished.
+        self.house_seed = None
+        self.houses_started = 1
 
     # -- lives --------------------------------------------------------------
 
@@ -125,9 +142,13 @@ class SliceGame:
             self.add_log(f"Taught at their parent's side: +1 {heir['taught_skill']}.")
 
     def start_new_house(self, house_name=None):
-        """After a line ends, found a fresh house on the same map."""
+        """After a line ends, found a fresh house with a new seed and map."""
         if house_name:
             self.house_name = house_name
+        previous = self.house_seed if self.house_seed is not None else self.world.seed
+        self.houses_started = int(self.houses_started or 1) + 1
+        self.house_seed = next_house_seed(previous, 1)
+        self.rng = random.Random(self.house_seed)
         self.line_ended = False
         self.obituary = None
         self.local_map = generate_local_map(self.world, self.settlement, self.rng)
@@ -231,6 +252,48 @@ class SliceGame:
     def _pick_name(self, gender):
         names = self.story["first_names"][gender]
         return self.rng.choice(names)
+
+    def _living_sibling_names(self):
+        """Names already used by living children of this parent."""
+        names = set()
+        for child in self.children:
+            if child.get("alive", True) and child.get("name"):
+                names.add(child["name"])
+        return names
+
+    def _pick_child_name(self, gender):
+        """Pick a newborn name that no living sibling already has.
+
+        Re-roll from the name list when the first pick is taken. If every
+        name on the list is in use, add a suffix such as 'the Younger'.
+        """
+        used = self._living_sibling_names()
+        names = self.story["first_names"][gender]
+        for _ in range(len(names) * 2):
+            name = self._pick_name(gender)
+            if name not in used:
+                return name
+        return self._suffixed_child_name(gender, used)
+
+    def _suffixed_child_name(self, gender, used):
+        """When the name list is exhausted, keep the child unique with a suffix."""
+        names = self.story["first_names"][gender]
+        suffixes = ["the Younger"]
+        for number in range(3, 12):
+            suffixes.append(f"the Younger {number}")
+        for suffix in suffixes:
+            for base in names:
+                candidate = f"{base} {suffix}"
+                if candidate not in used:
+                    return candidate
+        # Extremely unlikely: keep counting so two living siblings never match.
+        base = names[0]
+        number = 12
+        while True:
+            candidate = f"{base} the Younger {number}"
+            if candidate not in used:
+                return candidate
+            number += 1
 
     def _random_trait(self):
         names = [trait["name"] for trait in self.story["traits"]]
@@ -371,7 +434,7 @@ class SliceGame:
             return
         # The child may be either sex; pick freely so names stay varied.
         gender = "female" if self.rng.randrange(2) else "male"
-        child = self._pick_name(gender)
+        child = self._pick_child_name(gender)
         self.children.append({"name": child, "gender": gender, "alive": True})
         eldest = self._eldest_living_child()
         self.player["has_child"] = eldest is not None
@@ -1132,6 +1195,8 @@ class SliceGame:
             "starving_logged": self.starving_logged,
             "court_candidates": self.court_candidates,
             "children": self.children,
+            "house_seed": self.house_seed,
+            "houses_started": self.houses_started,
         }
 
     @classmethod
@@ -1171,6 +1236,8 @@ class SliceGame:
         game.starving_logged = data.get("starving_logged", False)
         game.court_candidates = data.get("court_candidates", [])
         game.children = data.get("children", [])
+        game.house_seed = data.get("house_seed", world.seed)
+        game.houses_started = data.get("houses_started", 1)
         return game
 
 

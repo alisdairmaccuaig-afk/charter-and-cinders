@@ -33,6 +33,7 @@ from charter_and_cinders.slice.data import slice_config, slice_story, trait_by_n
 from charter_and_cinders.slice.game import (
     SliceGame,
     new_game,
+    next_house_seed,
     pick_settlement,
     terrain_colour,
     terrain_glyph,
@@ -67,6 +68,9 @@ class SliceViewer:
         self.buy_open = False
         self.buy_index = 0
         self.confirm_quit = False
+        # First house uses --seed N. Each later house in this session rolls
+        # a fresh seed so the founder, map and RNG are not a replay.
+        self.houses_started = 0
         self.message = "Name your house, then press Enter."
         self.save_data = load_game()
         if self.save_data is None and slice_save.LAST_LOAD_WARNING:
@@ -74,9 +78,16 @@ class SliceViewer:
         surnames = slice_story_surnames()
         self.house_name = surnames[0] if surnames else ""
 
+    def house_seed(self):
+        """First house uses the launch seed. Later houses get seed + count."""
+        return next_house_seed(self.seed, self.houses_started)
+
     def start_new(self):
         name = self.house_name.strip() or self.settlement.name
-        self.game = new_game(self.world, self.settlement, name, seed=self.seed)
+        house_seed = self.house_seed()
+        self.houses_started += 1
+        self.game = new_game(self.world, self.settlement, name, seed=house_seed)
+        self.game.houses_started = self.houses_started
         self.screen = "map"
         self._show_start_hints()
         self.message = self.game.log[-1]
@@ -94,6 +105,7 @@ class SliceViewer:
         self.settlement = site
         try:
             self.game = SliceGame.from_dict(data, self.world, site)
+            self.houses_started = int(self.game.houses_started or 1)
             alive = bool(self.game.player and self.game.player["alive"])
         except (KeyError, TypeError, ValueError):
             slice_save._quarantine_save(slice_save.default_save_path())
