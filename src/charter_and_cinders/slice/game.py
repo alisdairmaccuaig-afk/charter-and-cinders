@@ -105,6 +105,8 @@ class SliceGame:
         # fresh house needs a different seed from the one that just finished.
         self.house_seed = None
         self.houses_started = 1
+        # Count of damaging hits since the viewer last played a hit sound.
+        self.combat_hits = 0
 
     # -- lives --------------------------------------------------------------
 
@@ -532,6 +534,7 @@ class SliceGame:
         stats = self.cfg["enemies"][enemy["kind"]]
         damage = self._roll_damage(self.fight_damage())
         enemy["hp"] -= damage
+        self.combat_hits += 1
         self._gain_fighting_xp()
         self.add_log(f"You hit the {stats['name']} for {damage}.")
         self.actions += 1
@@ -806,6 +809,7 @@ class SliceGame:
         stats = self.cfg["enemies"][enemy["kind"]]
         damage = self._roll_damage(stats["damage"])
         self.player["hp"] -= damage
+        self.combat_hits += 1
         self.add_log(f"The {stats['name']} hits you for {damage}.")
         if self.player["hp"] <= 0:
             self._die(enemy["kind"])
@@ -973,7 +977,7 @@ class SliceGame:
             born_age=self.player["born_age"],
             age=self.player["age"],
             cause=cause_text,
-            deed=deed,
+            deed=self._obituary_deed(deed, template),
             coin=self.player["coin"],
             heir=heir_name or "nobody",
             generation=self.generation,
@@ -1119,6 +1123,18 @@ class SliceGame:
             gear.append("bandage")
         self.stored_gear = gear
 
+    def _obituary_deed(self, deed, template):
+        """Keep the heir as the one remembering, and name who actually married.
+
+        The stored deed is 'marrying Torquil'. In the memory line that would
+        read as if the heir married Torquil, so rewrite it to
+        'Sorcha married Torquil'.
+        """
+        if "remembers" in template and deed.startswith("marrying "):
+            spouse = deed[len("marrying "):]
+            return f"{self.player['name']} married {spouse}"
+        return deed
+
     def _best_deed(self, cause=None):
         if self.player["deeds"]:
             # Prefer a named deed over the fallback list.
@@ -1238,6 +1254,7 @@ class SliceGame:
         game.children = data.get("children", [])
         game.house_seed = data.get("house_seed", world.seed)
         game.houses_started = data.get("houses_started", 1)
+        game.combat_hits = 0
         return game
 
 

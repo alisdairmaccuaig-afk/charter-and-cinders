@@ -976,7 +976,10 @@ def _run_viewer_window(viewer, max_frames=None, keys_for_test=None):
                     running = False
                     break
                 running = result and running
-    audio.shutdown_audio()
+    # Keep the mixer alive when the slice is about to open, so the title
+    # theme carries on into house-name entry. Other exits still shut down.
+    if action != "slice":
+        audio.shutdown_audio()
     return action
 
 

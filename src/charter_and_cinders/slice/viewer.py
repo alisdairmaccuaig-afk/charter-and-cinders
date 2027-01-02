@@ -4,6 +4,8 @@ Drawing and keys live here. Rules stay in game.py so tests can run
 without a window.
 """
 
+import time
+
 import tcod
 import tcod.event
 
@@ -71,6 +73,9 @@ class SliceViewer:
         # First house uses --seed N. Each later house in this session rolls
         # a fresh seed so the founder, map and RNG are not a replay.
         self.houses_started = 0
+        # After succession, keep the title theme until the first move or a
+        # few seconds have passed, then switch to the local ambience.
+        self.title_hold_until = None
         self.message = "Name your house, then press Enter."
         self.save_data = load_game()
         if self.save_data is None and slice_save.LAST_LOAD_WARNING:
@@ -207,10 +212,8 @@ class SliceViewer:
         game = self.game
         direction = _direction_for_key(key, keys)
         if direction:
-            before_hp = game.player["hp"]
+            self._finish_succession_music()
             game.step(direction)
-            if game.player["hp"] < before_hp or _just_fought(game):
-                audio.play_slice_hit()
             self._after_action()
             return True
         if key == keys.G:
@@ -349,7 +352,8 @@ class SliceViewer:
             self.game.start_heir()
             self.screen = "map"
             audio.play_music("title")
-            audio.play_music("amb_local", fade_ms=0)
+            # Let the title theme sit for the succession moment.
+            self.title_hold_until = time.monotonic() + 3.0
             self._autosave()
             return True
         return True
@@ -437,6 +441,7 @@ class SliceViewer:
 
     def _after_action(self):
         game = self.game
+        self._play_combat_hits()
         if game.player and game.player["alive"]:
             game.maybe_show_hints()
         if game.log:
@@ -446,6 +451,29 @@ class SliceViewer:
             audio.play_slice_sfx("death")
             audio.play_music("title")
         self._autosave()
+
+    def _play_combat_hits(self):
+        """Play a hit sound for every damaging blow since the last action."""
+        game = self.game
+        if game is None:
+            return
+        hits = int(getattr(game, "combat_hits", 0) or 0)
+        game.combat_hits = 0
+        for _ in range(hits):
+            audio.play_slice_hit()
+
+    def maybe_finish_succession_music(self):
+        """After a few seconds on the map, leave the title theme for ambience."""
+        if self.title_hold_until is None:
+            return
+        if time.monotonic() >= self.title_hold_until:
+            self._finish_succession_music()
+
+    def _finish_succession_music(self):
+        if self.title_hold_until is None:
+            return
+        self.title_hold_until = None
+        audio.play_music("amb_local", fade_ms=0)
 
     def _autosave(self):
         if self.game is not None:
@@ -856,24 +884,16 @@ class SliceViewer:
         console.draw_rect(0, 1, 58, MAP_HEIGHT, ord(" "), bg=(12, 10, 8))
         console.print(2, 2, f"FAMILY TREE - House {self.game.house_name}", fg=HEADING)
         console.print(2, 3, "Ancestors at the top; latest heir at the bottom.", fg=MUTED)
-        people = list(self.game.family)
-        if self.game.player and self.game.player["alive"]:
-            people.append({
-                "name": self.game.player["name"],
-                "generation": self.game.generation,
-                "age": self.game.player["age"],
-                "born_age": self.game.player["born_age"],
-                "trait": self.game.player["trait"],
-                "spouse": self.game.player["spouse"],
-                "cause": None,
-                "alive": True,
-            })
+        people = family_tree_people(self.game)
         if people:
             self.family_index = min(self.family_index, len(people) - 1)
         row = 5
         for i, person in enumerate(people[:6]):
             mark = ">" if i == self.family_index else " "
-            if person.get("alive"):
+            if person.get("child"):
+                status = f"{mark} {person['generation']}    {person['name']} {self.game.house_name}"
+                detail = "     Child | Alive"
+            elif person.get("alive"):
                 status = f"{mark} {person['generation']}  @ {person['name']} {self.game.house_name}  [You]"
                 detail = f"     Age {person['age']} | {person.get('trait') or 'None'} | Alive"
             else:
@@ -1014,6 +1034,10 @@ def run_slice(seed=42, settlement=None, world=None, settlements=None,
     tileset = load_tileset()
     window_w, window_h = starting_window_size()
     audio.init_audio()
+    # If the world viewer left the title theme playing, keep it. Otherwise
+    # start it so name entry is not silent.
+    if audio.current_track() != "title":
+        audio.play_music("title")
     keys = tcod.event.KeySym
     flags = tcod.sdl.video.WindowFlags.RESIZABLE
     with tcod.context.new(width=window_w, height=window_h, tileset=tileset,
@@ -1041,6 +1065,7 @@ def run_slice(seed=42, settlement=None, world=None, settlements=None,
                         break
             else:
                 events = tcod.event.wait(0.05)
+            viewer.maybe_finish_succession_music()
             for event in events:
                 event = context.convert_event(event)
                 if isinstance(event, tcod.event.Quit):
@@ -1085,11 +1110,35 @@ def _settlement_from_save(settlements, data):
     return settlement_at(settlements, info.get("x", -1), info.get("y", -1))
 
 
-def _just_fought(game):
-    if not game.log:
-        return False
-    last = game.log[-1]
-    return last.startswith("You hit") or "hits you" in last
+def family_tree_people(game):
+    """Ancestors, the living player, then living children under that parent."""
+    people = list(game.family)
+    if game.player and game.player["alive"]:
+        people.append({
+            "name": game.player["name"],
+            "generation": game.generation,
+            "age": game.player["age"],
+            "born_age": game.player["born_age"],
+            "trait": game.player["trait"],
+            "spouse": game.player["spouse"],
+            "cause": None,
+            "alive": True,
+        })
+    for child in game.children:
+        if not child.get("alive", True):
+            continue
+        people.append({
+            "name": child["name"],
+            "generation": game.generation + 1,
+            "age": 0,
+            "born_age": 0,
+            "trait": None,
+            "spouse": None,
+            "cause": None,
+            "alive": True,
+            "child": True,
+        })
+    return people
 
 
 def _print_wrapped(console, x, y, text, width, bg=None):

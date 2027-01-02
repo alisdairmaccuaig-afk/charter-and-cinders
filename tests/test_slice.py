@@ -639,3 +639,168 @@ def test_rest_eats_a_ration_and_starving_rest_does_not_heal():
     assert game.player["alive"] is True
     assert game.player["hp"] < 8
     assert any("too hungry to recover" in line for line in game.log)
+
+
+def _stand_away_from_home(game):
+    """Put the player on a walkable tile outside the home safe radius."""
+    home_x = game.local_map["home_x"]
+    home_y = game.local_map["home_y"]
+    for y in range(game.local_map["height"]):
+        for x in range(game.local_map["width"]):
+            if abs(x - home_x) + abs(y - home_y) < 8:
+                continue
+            if game.local_map["terrain"][y][x] in (
+                "ocean", "lake", "mountainous_wasteland", "sandy_wasteland", "deep_jungle",
+            ):
+                continue
+            game.player["x"] = x
+            game.player["y"] = y
+            game.screen = "map"
+            return x, y
+    raise AssertionError("no walkable tile found away from home")
+
+
+def test_world_handover_keeps_the_mixer_for_slice_name_entry(monkeypatch):
+    import tcod
+
+    from charter_and_cinders import audio
+    from charter_and_cinders.viewer import Viewer, _run_viewer_window
+
+    shutdowns = []
+    real_shutdown = audio.shutdown_audio
+
+    def record_shutdown():
+        shutdowns.append(True)
+        return real_shutdown()
+
+    monkeypatch.setattr(audio, "shutdown_audio", record_shutdown)
+    viewer = Viewer(42)
+    action = _run_viewer_window(viewer, max_frames=4, keys_for_test=[tcod.event.KeySym.P])
+    assert action == "slice"
+    assert shutdowns == []
+    audio.shutdown_audio()
+
+
+def test_succession_keeps_title_music_until_the_first_move(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    import tcod
+
+    from charter_and_cinders.slice import viewer as slice_viewer
+
+    played = []
+
+    def record_music(name="title", loops=-1, fade_ms=400):
+        played.append(name)
+        return True
+
+    monkeypatch.setattr(slice_viewer.audio, "play_music", record_music)
+    viewer = slice_viewer.SliceViewer(seed=42)
+    viewer.house_name = "Ashford"
+    viewer.start_new()
+    played.clear()
+    viewer.game.player["married"] = True
+    viewer.game.player["has_child"] = True
+    viewer.game.player["child_name"] = "Duncan"
+    viewer.game.player["child_gender"] = "male"
+    viewer.game.children = [{"name": "Duncan", "gender": "male", "alive": True}]
+    viewer.game._die("wolf")
+    viewer.screen = "obituary"
+    viewer.game.screen = "obituary"
+    keys = tcod.event.KeySym
+    viewer.handle_key(keys.RETURN, keys)
+    assert "title" in played
+    assert "amb_local" not in played
+    assert viewer.title_hold_until is not None
+    viewer.handle_key(keys.DOWN, keys)
+    assert played[-1] == "amb_local"
+    assert viewer.title_hold_until is None
+
+
+def test_obituary_memory_line_says_the_deceased_married_their_spouse():
+    game = _house(51)
+    game.player["name"] = "Sorcha"
+    game.player["gender"] = "female"
+    game.player["married"] = True
+    game.player["spouse"] = "Torquil"
+    game.player["has_child"] = True
+    game.player["child_name"] = "Kirsty"
+    game.player["deeds"] = ["marrying Torquil"]
+    template = slice_story()["obituaries"][3]
+    deed = game._obituary_deed("marrying Torquil", template)
+    text = template.format(
+        name="Sorcha",
+        house="Ashford",
+        born_age=16,
+        age=22,
+        cause="a wolf's jaws",
+        deed=deed,
+        coin=4,
+        heir="Kirsty",
+        generation=1,
+        legacy=0,
+    )
+    assert "Kirsty remembers" in text
+    assert "Sorcha married Torquil" in text
+    assert "Kirsty remembers marrying" not in text
+    assert "Kirsty married" not in text
+
+
+def test_family_tree_shows_living_children_as_soon_as_they_are_born():
+    from charter_and_cinders.slice.viewer import family_tree_people
+
+    game = _house(52)
+    game.player["married"] = True
+    game.player["spouse"] = "Torquil"
+    game.children = [{"name": "Kirsty", "gender": "female", "alive": True}]
+    game.player["has_child"] = True
+    game.player["child_name"] = "Kirsty"
+    people = family_tree_people(game)
+    names = [person["name"] for person in people]
+    assert game.player["name"] in names
+    assert "Kirsty" in names
+    child = [person for person in people if person["name"] == "Kirsty"][0]
+    assert child.get("child") is True
+    assert child["generation"] == game.generation + 1
+    assert names.index("Kirsty") > names.index(game.player["name"])
+
+
+def test_killing_blow_and_bandage_mid_fight_still_play_hit_sounds(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    import tcod
+
+    from charter_and_cinders.slice import viewer as slice_viewer
+
+    hits = []
+    monkeypatch.setattr(slice_viewer.audio, "play_slice_hit", lambda: hits.append("hit") or True)
+    monkeypatch.setattr(slice_viewer.audio, "play_slice_sfx", lambda name: True)
+    monkeypatch.setattr(slice_viewer.audio, "play_music", lambda *args, **kwargs: True)
+
+    viewer = slice_viewer.SliceViewer(seed=53)
+    viewer.house_name = "Ashford"
+    viewer.start_new()
+    game = viewer.game
+    x, y = _stand_away_from_home(game)
+    game.local_map["enemies"] = [{
+        "id": 1, "kind": "wolf", "x": x + 1, "y": y, "hp": 1,
+    }]
+    keys = tcod.event.KeySym
+    viewer.handle_key(keys.RIGHT, keys)
+    assert hits, "a killing blow should play a hit sound"
+    assert any(line.startswith("You hit") for line in game.log)
+
+    hits.clear()
+    game.player["bandages"] = 1
+    game.player["hp"] = 8
+    game.local_map["enemies"] = [{
+        "id": 2, "kind": "wolf", "x": game.player["x"] + 1, "y": game.player["y"], "hp": 12,
+    }]
+    viewer.handle_key(keys.B, keys)
+    # The bandage itself need not play a hit, but a strike afterwards must.
+    if any("hits you" in line for line in game.log[-4:]):
+        assert hits, "a hit after a bandage must still play"
+    hits.clear()
+    game.local_map["enemies"][0]["hp"] = 1
+    game.local_map["enemies"][0]["x"] = game.player["x"] + 1
+    game.local_map["enemies"][0]["y"] = game.player["y"]
+    viewer.handle_key(keys.RIGHT, keys)
+    assert hits, "a later killing blow must not be swallowed by the bandage"
