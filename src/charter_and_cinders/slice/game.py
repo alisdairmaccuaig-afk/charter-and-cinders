@@ -143,6 +143,10 @@ class SliceGame:
             self.pending_heir = self._rebuild_pending_heir(child)
         heir = self.pending_heir
         self.pending_heir = None
+        # The greeter is the spouse of the character who just died.
+        from charter_and_cinders.slice.dialogue import spouse_record_from_player
+
+        self.parent_spouse = spouse_record_from_player(self.player)
         self.generation = heir["generation"]
         self.legacy += 1
         coin = heir["coin"]

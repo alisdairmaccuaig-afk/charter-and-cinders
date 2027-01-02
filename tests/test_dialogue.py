@@ -746,6 +746,127 @@ def test_legacy_heir_first_visit_is_not_repeated_after_it_plays():
     assert settlement_entry_scene(loaded) is None
 
 
+def _strip_dialogue_fields(data):
+    """Make a current save look like a PR #10 or PR #11 save."""
+    data = json.loads(json.dumps(data))
+    for key in (
+        "parent_spouse",
+        "met_npcs",
+        "heir_greeting_done",
+        "settlement_visited",
+        "pending_birth",
+        "rumour_day",
+        "rumour_index",
+        "heard_rumours",
+        "dialogue_history",
+        "seen_pages",
+    ):
+        data.pop(key, None)
+    if isinstance(data.get("player"), dict):
+        data["player"] = dict(data["player"])
+        data["player"].pop("spouse_gender", None)
+    return data
+
+
+def _legacy_death_screen(fixture_name, spouse_name=None, spouse_gender=None, child_name="Heir"):
+    """Build a pending-heir death screen from a packaged living fixture."""
+    _data, game = _load_fixture_game(fixture_name)
+    if spouse_name:
+        game.player["married"] = True
+        game.player["spouse"] = spouse_name
+        game.player["spouse_gender"] = spouse_gender
+    if not game.children:
+        gender = "female" if game.player.get("gender") == "male" else "male"
+        game.player["has_child"] = True
+        game.player["child_name"] = child_name
+        game.player["child_gender"] = gender
+        game.children = [{"name": child_name, "gender": gender, "alive": True}]
+    game._die("wolf")
+    assert game.pending_heir is not None
+    data = _strip_dialogue_fields(game.to_dict())
+    assert save_looks_complete(data)
+    return data, game.world, game.settlement
+
+
+def test_legacy_death_screen_greets_with_the_deceased_spouse():
+    cases = (
+        ("pr10_03_after_succession.json", "Malcolm", "male", "Kirsty"),
+        ("current_03_after_succession.json", "Aldric", "male", "Nessa"),
+    )
+    for fixture, spouse_name, spouse_gender, earlier_spouse in cases:
+        data, world, settlement = _legacy_death_screen(fixture, spouse_name, spouse_gender)
+        loaded = SliceGame.from_dict(data, world, settlement)
+        assert loaded.player["alive"] is False
+        assert loaded.parent_spouse["name"] == spouse_name
+        assert loaded.parent_spouse["name"] != earlier_spouse
+        loaded.start_heir()
+        assert loaded.parent_spouse["name"] == spouse_name
+        assert loaded.parent_spouse["gender"] == spouse_gender
+        scene = settlement_entry_scene(loaded)
+        assert scene == {"kind": "heir", "npc": "spouse"}
+        greeting = DialogueController(loaded)
+        greeting.open_talk("spouse", heir=True)
+        assert greeting.speaker == spouse_name
+        saved = loaded.to_dict()
+        assert saved["parent_spouse"]["name"] == spouse_name
+
+
+def test_legacy_founder_death_greets_with_the_founder_spouse():
+    for fixture, spouse_name in (
+        ("pr10_02_married_with_child.json", "Nessa"),
+        ("current_02_married_with_child.json", "Nessa"),
+    ):
+        data, world, settlement = _legacy_death_screen(fixture)
+        loaded = SliceGame.from_dict(data, world, settlement)
+        assert loaded.generation == 1
+        assert loaded.parent_spouse["name"] == spouse_name
+        loaded.start_heir()
+        assert loaded.parent_spouse["name"] == spouse_name
+        assert settlement_entry_scene(loaded) == {"kind": "heir", "npc": "spouse"}
+        greeting = DialogueController(loaded)
+        greeting.open_talk("spouse", heir=True)
+        assert greeting.speaker == spouse_name
+
+
+def test_married_heir_greeting_uses_the_parent_spouse_portrait():
+    data, game = _load_fixture_game("pr10_03_after_succession.json")
+    data = json.loads(json.dumps(data))
+    data["player"] = dict(data["player"])
+    data["player"]["married"] = True
+    data["player"]["spouse"] = "Malcolm"
+    data = _strip_dialogue_fields(data)
+    loaded = SliceGame.from_dict(data, game.world, game.settlement)
+    assert loaded.player["spouse"] == "Malcolm"
+    assert loaded.parent_spouse["name"] == "Nessa"
+    greeting = DialogueController(loaded)
+    greeting.open_talk("spouse", heir=True)
+    assert greeting.speaker == "Nessa"
+    assert greeting.snapshot()["spouse_gender"] == "female"
+
+
+def test_duplicate_ancestor_names_use_the_parent_generation():
+    data, game = _load_fixture_game("pr10_04_three_generations.json")
+    data = json.loads(json.dumps(data))
+    parent_name = data["player"]["parent"]
+    parent_generation = data["generation"] - 1
+    parent_record = next(
+        person for person in data["family"] if person.get("generation") == parent_generation
+    )
+    earlier = dict(parent_record)
+    earlier["name"] = parent_name
+    earlier["generation"] = 1
+    earlier["spouse"] = "Una"
+    data["family"] = [earlier] + list(data["family"])
+    data = _strip_dialogue_fields(data)
+    assert save_looks_complete(data)
+    loaded = SliceGame.from_dict(data, game.world, game.settlement)
+    assert loaded.parent_spouse["name"] == parent_record["spouse"]
+    assert loaded.parent_spouse["name"] != "Una"
+    greeting = DialogueController(loaded)
+    greeting.open_talk("spouse", heir=True)
+    assert greeting.speaker == parent_record["spouse"]
+
+
 def test_new_game_dialogue_state_stays_empty():
     game = _house(41)
     assert game.met_npcs == []

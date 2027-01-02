@@ -182,20 +182,51 @@ def spouse_name_from_save(game):
     return None
 
 
+def spouse_record_from_player(player):
+    """The spouse of this character, or None if they had no living spouse."""
+    if not player or not player.get("married"):
+        return None
+    name = player.get("spouse")
+    if not name:
+        for deed in player.get("deeds") or []:
+            text = str(deed)
+            if text.startswith("marrying "):
+                name = text[len("marrying "):]
+                break
+    if not name:
+        return None
+    gender = player.get("spouse_gender")
+    if gender not in ("male", "female"):
+        gender = gender_for_name(name)
+    if gender not in ("male", "female") and player.get("gender") in ("male", "female"):
+        gender = "female" if player["gender"] == "male" else "male"
+    if gender not in ("male", "female"):
+        gender = "female"
+    return {"name": name, "gender": gender, "alive": True}
+
+
 def parent_spouse_from_family(game):
-    """Rebuild the dead parent's spouse from the family record."""
-    parent_name = (game.player or {}).get("parent")
-    if not parent_name:
+    """Rebuild the dead parent's spouse from the family record.
+
+    Match by generation, not by name: a child can share an ancestor's name.
+    """
+    player = game.player or {}
+    if player.get("alive"):
+        target = int(game.generation) - 1
+    else:
+        # On the death screen the dead player is the pending heir's parent.
+        target = int(game.generation)
+    if target < 1:
         return None
     for person in game.family or []:
-        if person.get("name") != parent_name:
+        if person.get("generation") != target:
             continue
         spouse = person.get("spouse")
         if not spouse:
             return None
         gender = gender_for_name(spouse)
         if gender is None:
-            parent_gender = gender_for_name(parent_name)
+            parent_gender = gender_for_name(person.get("name"))
             gender = "female" if parent_gender == "male" else "male"
         return {"name": spouse, "gender": gender, "alive": True}
     return None
@@ -206,7 +237,7 @@ def restore_legacy_dialogue(game):
 
     A married heir must already know their own spouse, so Talk uses the
     married lines. The heir's first village visit can still play once,
-    spoken by the named spouse of the dead parent when that record exists.
+    spoken by the named spouse of the character who just died.
     """
     player = game.player
     if player is None:
@@ -220,15 +251,21 @@ def restore_legacy_dialogue(game):
             if guessed is None and player.get("gender") in ("male", "female"):
                 guessed = "female" if player["gender"] == "male" else "male"
             player["spouse_gender"] = guessed
-        if player.get("spouse"):
+        if player.get("spouse") and player.get("alive"):
             met = list(game.met_npcs or [])
             if "spouse" not in met:
                 met.append("spouse")
             game.met_npcs = met
-    if game.generation > 1 and not game.parent_spouse:
-        record = parent_spouse_from_family(game)
-        if record:
-            game.parent_spouse = record
+    if game.parent_spouse:
+        return
+    if player.get("alive"):
+        if game.generation > 1:
+            record = parent_spouse_from_family(game)
+            if record:
+                game.parent_spouse = record
+        return
+    # Death screen: the next heir is greeted by this dead character's spouse.
+    game.parent_spouse = spouse_record_from_player(player)
 
 
 def living_parent_spouse(game):
@@ -374,9 +411,19 @@ class DialogueController:
             "settlement": self.game.settlement.name,
             "location": location_label(self.npc, self.kind),
             "marriage": marriage_facts(self.game, self.candidate) if self.kind == "marriage" and self.candidate else None,
-            "spouse_gender": (self.candidate or {}).get("gender") or spouse_gender(self.game),
+            "spouse_gender": self._portrait_gender(),
             "history": list(getattr(self.game, "dialogue_history", []) or []),
         }
+
+    def _portrait_gender(self):
+        """Portrait gender for the person on screen."""
+        if self.candidate and self.candidate.get("gender") in ("male", "female"):
+            return self.candidate["gender"]
+        if self.kind == "heir" and self.npc == "spouse":
+            record = living_parent_spouse(self.game) or {}
+            if record.get("gender") in ("male", "female"):
+                return record["gender"]
+        return spouse_gender(self.game)
 
     def current_page(self):
         if not self.pages:
@@ -695,6 +742,10 @@ def spouse_gender(game):
     player = game.player or {}
     if player.get("spouse_gender") in ("male", "female"):
         return player["spouse_gender"]
+    if player.get("spouse"):
+        guessed = gender_for_name(player["spouse"])
+        if guessed in ("male", "female"):
+            return guessed
     record = living_parent_spouse(game)
     if record and record.get("gender") in ("male", "female"):
         return record["gender"]
