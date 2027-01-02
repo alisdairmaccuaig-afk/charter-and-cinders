@@ -280,24 +280,19 @@ class SliceViewer:
             self._activate_settlement_choice()
             return True
         if key == keys.S:
-            game.sell_all()
-            self._after_action()
+            self._sell()
             return True
         if key == keys.D:
-            game.buy("food")
-            self._after_action()
+            self._buy("food")
             return True
         if key == keys.T:
-            game.buy("tool")
-            self._after_action()
+            self._buy("tool")
             return True
         if key == keys.W:
-            game.buy("weapon")
-            self._after_action()
+            self._buy("weapon")
             return True
         if key == keys.B:
-            game.buy("bandage")
-            self._after_action()
+            self._buy("bandage")
             return True
         if key == keys.R:
             game.rest()
@@ -319,7 +314,8 @@ class SliceViewer:
         choice = self.settlement_index
         game = self.game
         if choice == 0:
-            game.sell_all()
+            self._sell()
+            return
         elif choice == 1:
             self.buy_open = True
             self.buy_index = 0
@@ -371,8 +367,7 @@ class SliceViewer:
             return
         candidates = game.court_candidates_ready()
         if len(candidates) <= 1:
-            game.marry(0)
-            self._after_action()
+            self._marry(0)
             return
         self.court_open = True
         self.court_index = 0
@@ -395,19 +390,16 @@ class SliceViewer:
         }
         if key in number_keys and number_keys[key] < len(candidates):
             self.court_index = number_keys[key]
-            game.marry(self.court_index)
+            self._marry(self.court_index)
             self.court_open = False
-            self._after_action()
             return True
         if key in (keys.RETURN, keys.KP_ENTER):
-            game.marry(self.court_index)
+            self._marry(self.court_index)
             self.court_open = False
-            self._after_action()
             return True
         return True
 
     def _key_buy(self, key, keys):
-        game = self.game
         items = ("food", "tool", "weapon", "bandage")
         if key == keys.ESCAPE:
             self.buy_open = False
@@ -421,12 +413,10 @@ class SliceViewer:
         shortcuts = {keys.D: 0, keys.T: 1, keys.W: 2, keys.B: 3, keys.N1: 0, keys.N2: 1, keys.N3: 2, keys.N4: 3}
         if key in shortcuts:
             self.buy_index = shortcuts[key]
-            game.buy(items[self.buy_index])
-            self._after_action()
+            self._buy(items[self.buy_index])
             return True
         if key in (keys.RETURN, keys.KP_ENTER):
-            game.buy(items[self.buy_index])
-            self._after_action()
+            self._buy(items[self.buy_index])
             return True
         return True
 
@@ -439,9 +429,26 @@ class SliceViewer:
         self.message = "Still playing. Autosave kept."
         return True
 
+    def _sell(self):
+        earned = self.game.sell_all()
+        if earned:
+            audio.play_slice_sfx("sell")
+        self._after_action()
+
+    def _buy(self, item):
+        if self.game.buy(item):
+            audio.play_slice_sfx("buy")
+        self._after_action()
+
+    def _marry(self, candidate_index):
+        if self.game.marry(candidate_index):
+            audio.play_slice_sfx("marriage")
+        self._after_action()
+
     def _after_action(self):
         game = self.game
         self._play_combat_hits()
+        self._play_birth_stings()
         if game.player and game.player["alive"]:
             game.maybe_show_hints()
         if game.log:
@@ -451,6 +458,16 @@ class SliceViewer:
             audio.play_slice_sfx("death")
             audio.play_music("title")
         self._autosave()
+
+    def _play_birth_stings(self):
+        """Play the birth sting at about 80% volume for each new child."""
+        game = self.game
+        if game is None:
+            return
+        births = int(getattr(game, "births_this_action", 0) or 0)
+        game.births_this_action = 0
+        for _ in range(births):
+            audio.play_slice_sfx("birth", volume=audio.BIRTH_STING_VOLUME)
 
     def _play_combat_hits(self):
         """Play a hit sound for every damaging blow since the last action."""

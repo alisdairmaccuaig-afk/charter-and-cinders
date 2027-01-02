@@ -107,6 +107,8 @@ class SliceGame:
         self.houses_started = 1
         # Count of damaging hits since the viewer last played a hit sound.
         self.combat_hits = 0
+        # Births since the viewer last played the birth sting.
+        self.births_this_action = 0
 
     # -- lives --------------------------------------------------------------
 
@@ -445,6 +447,7 @@ class SliceGame:
             self.player["child_gender"] = eldest.get("gender")
         self._note_deed(f"the birth of {child}")
         self.add_log(f"A child is born: {child}.")
+        self.births_this_action += 1
 
     def _maybe_old_age(self):
         age = self.player["age"]
@@ -1255,6 +1258,7 @@ class SliceGame:
         game.house_seed = data.get("house_seed", world.seed)
         game.houses_started = data.get("houses_started", 1)
         game.combat_hits = 0
+        game.births_this_action = 0
         return game
 
 

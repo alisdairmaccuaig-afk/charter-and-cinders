@@ -325,6 +325,10 @@ def test_slice_audio_files_are_present():
             assert _find_relative(relative) is not None
     readme = os.path.join(HERE, "assets", "audio", "slice", "README.md")
     assert os.path.isfile(readme)
+    for name in ("sell", "buy", "marriage", "birth"):
+        assert name in SLICE_SFX
+        for relative in SLICE_SFX[name]:
+            assert _find_relative(relative) is not None
 
 
 def test_seed_picks_the_same_home():
@@ -804,3 +808,72 @@ def test_killing_blow_and_bandage_mid_fight_still_play_hit_sounds(tmp_path, monk
     game.local_map["enemies"][0]["y"] = game.player["y"]
     viewer.handle_key(keys.RIGHT, keys)
     assert hits, "a later killing blow must not be swallowed by the bandage"
+
+
+def test_missing_slice_stinger_fails_silently():
+    from charter_and_cinders import audio
+
+    assert audio.play_slice_sfx("not-a-sting") is False
+
+
+def test_sell_buy_marriage_and_birth_call_their_audio_hooks(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    import tcod
+
+    from charter_and_cinders.slice import viewer as slice_viewer
+
+    played = []
+
+    def record_sfx(name, volume=1.0):
+        played.append((name, volume))
+        return True
+
+    monkeypatch.setattr(slice_viewer.audio, "play_slice_sfx", record_sfx)
+    monkeypatch.setattr(slice_viewer.audio, "play_music", lambda *args, **kwargs: True)
+    monkeypatch.setattr(slice_viewer.audio, "play_slice_hit", lambda: True)
+
+    viewer = slice_viewer.SliceViewer(seed=54)
+    viewer.house_name = "Ashford"
+    viewer.start_new()
+    game = viewer.game
+    game.screen = "settlement"
+    viewer.screen = "settlement"
+    game.player["x"] = game.local_map["home_x"]
+    game.player["y"] = game.local_map["home_y"]
+    keys = tcod.event.KeySym
+
+    game.player["inventory"]["wood"] = 2
+    viewer.handle_key(keys.S, keys)
+    assert ("sell", 1.0) in played
+
+    played.clear()
+    game.player["coin"] = 20
+    viewer.handle_key(keys.D, keys)
+    assert ("buy", 1.0) in played
+
+    played.clear()
+    game.player["coin"] = 40
+    game.player["reputation"] = 20
+    game.court_candidates = []
+    viewer.handle_key(keys.C, keys)
+    if viewer.court_open:
+        viewer.handle_key(keys.RETURN, keys)
+    assert game.player["married"] is True
+    assert ("marriage", 1.0) in played
+
+    played.clear()
+    marriage = game.cfg["marriage"]
+    old_chance = marriage["child_chance_per_season"]
+    try:
+        marriage["child_chance_per_season"] = 1
+        game.player["married"] = True
+        hours = (
+            game.cfg["time"]["hours_per_day"] * game.cfg["time"]["days_per_season"]
+        )
+        game.pass_hours(hours)
+        viewer._after_action()
+        assert game.children
+        assert ("birth", slice_viewer.audio.BIRTH_STING_VOLUME) in played
+        assert slice_viewer.audio.BIRTH_STING_VOLUME == 0.8
+    finally:
+        marriage["child_chance_per_season"] = old_chance
