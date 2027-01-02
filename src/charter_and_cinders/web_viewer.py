@@ -15,16 +15,6 @@ from pathlib import Path
 import pygame
 
 from charter_and_cinders.settings import set_tiles_chosen, tiles_chosen
-from charter_and_cinders.tiles import (
-    TILE_SIZE,
-    building_origin,
-    building_tile_name,
-    draw_tile,
-    has_tile,
-    region_ground_name,
-    region_water_mask,
-    tiles_ready,
-)
 from charter_and_cinders.web_assets import find_title_audio, find_title_image
 from charter_and_cinders.web_camera import (
     TAP_SLOP_CSS_PX,
@@ -52,6 +42,33 @@ from charter_and_cinders.web_layout import (
     title_buttons,
     title_image_placement,
 )
+
+# Tile drawing pulls in numpy. Keep that import off the title screen so the
+# browser can show Tap to start before the numpy wheel has finished loading.
+TILE_SIZE = 20
+_TILES = None
+
+
+def _tiles():
+    """Load the tile helpers the first time a map actually needs them."""
+    global _TILES
+    if _TILES is None:
+        from charter_and_cinders import tiles as tile_mod
+        _TILES = tile_mod
+    return _TILES
+
+
+def tiles_ready():
+    return _tiles().tiles_ready()
+
+
+def has_tile(name):
+    return _tiles().has_tile(name)
+
+
+def building_tile_name(settlement):
+    return _tiles().building_tile_name(settlement)
+
 
 # Colours for the plain title screen and the game chrome.
 INK = (18, 14, 12)
@@ -164,13 +181,14 @@ def _tile_region_surface(region, settlements, seed):
     )
     from charter_and_cinders.world import TERRAIN_TYPES
 
+    tiles = _tiles()
     height, width = region.terrain.shape
     pixels = np.zeros((height * TILE_SIZE, width * TILE_SIZE, 4), dtype=np.uint8)
-    water = region_water_mask(region)
+    water = tiles.region_water_mask(region)
     for y in range(height):
         for x in range(width):
-            name = region_ground_name(region, x, y, seed, water)
-            if draw_tile(pixels, name, x, y):
+            name = tiles.region_ground_name(region, x, y, seed, water)
+            if tiles.draw_tile(pixels, name, x, y):
                 continue
             # Missing name: keep a flat terrain colour for that cell.
             if region.river[y, x]:
@@ -183,11 +201,11 @@ def _tile_region_surface(region, settlements, seed):
             pixels[y * TILE_SIZE:(y + 1) * TILE_SIZE, x * TILE_SIZE:(x + 1) * TILE_SIZE, 3] = 255
     for settlement in region_settlements(settlements, region.region_x, region.region_y):
         mx, my = settlement_region_pos(settlement)
-        building = building_tile_name(settlement)
-        left, top = building_origin(mx, my, building)
-        draw_tile(pixels, building, left, top)
+        building = tiles.building_tile_name(settlement)
+        left, top = tiles.building_origin(mx, my, building)
+        tiles.draw_tile(pixels, building, left, top)
         if "workshop" in (settlement.buildings or []) and building != "building.forge":
-            draw_tile(pixels, "building.forge", mx + 2, my - 1)
+            tiles.draw_tile(pixels, "building.forge", mx + 2, my - 1)
     return _rgba_surface(pixels)
 
 

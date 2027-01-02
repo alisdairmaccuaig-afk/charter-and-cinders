@@ -27,3 +27,52 @@ jobs:
         run: python main.py --export --seed 42
       - name: Headless simulate
         run: python main.py --simulate 120 --seed 42
+
+  qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SDL_VIDEODRIVER: dummy
+      SDL_RENDER_DRIVER: software
+      SDL_AUDIODRIVER: dummy
+      QA_PERF_SCALE: "1.5"
+      QA_ALLOW_MAP_CHANGE: ${{ contains(github.event.pull_request.labels.*.name, 'map-change') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install system packages
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-2.0-0 fonts-dejavu-core
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Fetch main
+        run: git fetch origin main
+      - name: QA gates
+        run: python tools/qa_gates.py
+      - name: Upload QA results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-results
+          path: qa_results.json
+          if-no-files-found: error
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -e ".[web]" playwright
+      - name: Install Chromium
+        run: python -m playwright install --with-deps chromium
+      - name: Build the browser bundle
+        run: python scripts/build_web.py
+      - name: Browser smoke
+        run: python tools/web_smoke.py

@@ -74,6 +74,9 @@ Thumbs.db
 # Generated game output
 output-images/
 
+# QA gate report, written by tools/qa_gates.py
+qa_results.json
+
 # Slice autosave, written beside the working folder
 slice_autosave.json
 slice_autosave.json.bak

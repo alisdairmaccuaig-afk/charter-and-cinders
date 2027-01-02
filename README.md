@@ -199,6 +199,18 @@ Lint with Ruff:
 ruff check .
 ```
 
+## QA gates
+
+The tester checks also run in CI. Locally, from the repository root:
+
+```bash
+python tools/qa_gates.py
+```
+
+The script prints a PASS/WARN/FAIL table, writes `qa_results.json`, and exits
+non-zero if any gate fails. `QA_PERF_SCALE` (default 1.5) loosens the absolute
+frame-time limits on slower machines.
+
 ## Controls
 
 | Key | Action |
