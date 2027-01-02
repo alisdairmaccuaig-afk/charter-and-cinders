@@ -155,8 +155,9 @@ tap or click.
 - **Next month**, **+12 months** and **New world** are on-screen buttons.
 - The layout works in portrait and landscape. Keyboard and mouse still work on a
   desktop browser: drag to pan, wheel to zoom, click to select, arrows or WASD
-  to move, T for a month, Shift+T for a year, Enter to open the region, Esc to
-  go back, R for a new world, and M to mute.
+  to move, T for a month, Shift+T for a year, K to switch region tiles and
+  text, Enter to open the region, Esc to go back, R for a new world, and M to
+  mute. The **Tile** / **Text** button does the same on a phone.
 - **Minigames** on the title screen opens The Forge, Caravan Run and Tavern
   Dice. Those games use pygame only, so they can run before numpy has finished
   downloading. **Back** returns to the title.
@@ -219,6 +220,7 @@ ruff check .
 | PgUp / PgDn or mouse wheel on the panel | Change group pages |
 | G | Change how population groups are sorted |
 | T | Advance one month |
+| K | Switch the region map between pixel tiles and text glyphs |
 | Shift + T | Advance 12 months (one year) |
 | F1 | Help |
 | F2 | Full legend |
@@ -228,6 +230,8 @@ ruff check .
 | M | Mute or unmute music and sound effects |
 | R | Make a new world (asks first) |
 | Q | Quit (asks first) |
+
+The local slice map and the region map can draw the 20 x 20 pixel-art tiles from `src/charter_and_cinders/assets/tiles/`. The world map, panels, menus and the log stay as text. If the sheet is missing, or a name is not on it, that cell keeps its old glyph. The choice is saved in `charter_settings.json`.
 
 The window uses a **96 x 54** grid of square **20 x 20** cells, which is **1920 x 1080** at full size. The bundled DejaVu Sans Mono font is drawn to fill each cell, so the letters stay readable at 1080p. On a larger screen the picture scales up; on a smaller screen it scales down so nothing is cut off. F11 switches to fullscreen. Mouse clicks and the wheel use tile coordinates converted from pixels.
 
@@ -260,6 +264,7 @@ Name your house, then:
 | I | Inventory |
 | H | Family tree |
 | E | Eat food |
+| T | Switch the local map between pixel tiles and text glyphs |
 | Esc | Leave a menu, or ask before leaving the slice |
 
 A life stays on the local map. There is no region or world browsing during a life.

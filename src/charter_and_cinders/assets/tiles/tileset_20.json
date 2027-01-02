@@ -1,0 +1,729 @@
+{
+  "_note": "Charter & Cinders 20x20 tile sheet (Isla, Lead Artist, first batch). Each entry: col/row = top-left cell on the 20 px grid, w/h = size in tiles. Pixel rect = (col*20, row*20, w*20, h*20).",
+  "tile_size": 20,
+  "columns": 16,
+  "rows": 11,
+  "image": "tileset_20.png",
+  "tiles": {
+    "terrain.grassland.1": {
+      "col": 0,
+      "row": 0,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.grassland.2": {
+      "col": 1,
+      "row": 0,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.grassland.3": {
+      "col": 2,
+      "row": 0,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.farmland.1": {
+      "col": 3,
+      "row": 0,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.farmland.2": {
+      "col": 4,
+      "row": 0,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.farmland.3": {
+      "col": 5,
+      "row": 0,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.savannah.1": {
+      "col": 6,
+      "row": 0,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.savannah.2": {
+      "col": 7,
+      "row": 0,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.savannah.3": {
+      "col": 8,
+      "row": 0,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.steppe.1": {
+      "col": 9,
+      "row": 0,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.steppe.2": {
+      "col": 10,
+      "row": 0,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.steppe.3": {
+      "col": 11,
+      "row": 0,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.desert.1": {
+      "col": 12,
+      "row": 0,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.desert.2": {
+      "col": 13,
+      "row": 0,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.desert.3": {
+      "col": 14,
+      "row": 0,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.coastal_desert.1": {
+      "col": 15,
+      "row": 0,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.coastal_desert.2": {
+      "col": 0,
+      "row": 1,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.coastal_desert.3": {
+      "col": 1,
+      "row": 1,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.woods.1": {
+      "col": 2,
+      "row": 1,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.woods.2": {
+      "col": 3,
+      "row": 1,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.woods.3": {
+      "col": 4,
+      "row": 1,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.taiga.1": {
+      "col": 5,
+      "row": 1,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.taiga.2": {
+      "col": 6,
+      "row": 1,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.taiga.3": {
+      "col": 7,
+      "row": 1,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.polar.1": {
+      "col": 8,
+      "row": 1,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.polar.2": {
+      "col": 9,
+      "row": 1,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.polar.3": {
+      "col": 10,
+      "row": 1,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.hills.1": {
+      "col": 11,
+      "row": 1,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.hills.2": {
+      "col": 12,
+      "row": 1,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.hills.3": {
+      "col": 13,
+      "row": 1,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.mountains.1": {
+      "col": 14,
+      "row": 1,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.mountains.2": {
+      "col": 15,
+      "row": 1,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.mountains.3": {
+      "col": 0,
+      "row": 2,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.mountainous_wasteland.1": {
+      "col": 1,
+      "row": 2,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.mountainous_wasteland.2": {
+      "col": 2,
+      "row": 2,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.mountainous_wasteland.3": {
+      "col": 3,
+      "row": 2,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.sandy_wasteland.1": {
+      "col": 4,
+      "row": 2,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.sandy_wasteland.2": {
+      "col": 5,
+      "row": 2,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.sandy_wasteland.3": {
+      "col": 6,
+      "row": 2,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.deep_jungle.1": {
+      "col": 7,
+      "row": 2,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.deep_jungle.2": {
+      "col": 8,
+      "row": 2,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.deep_jungle.3": {
+      "col": 9,
+      "row": 2,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.lake.1": {
+      "col": 10,
+      "row": 2,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.lake.2": {
+      "col": 11,
+      "row": 2,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.lake.3": {
+      "col": 12,
+      "row": 2,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.ocean.1": {
+      "col": 13,
+      "row": 2,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.ocean.2": {
+      "col": 14,
+      "row": 2,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.ocean.3": {
+      "col": 15,
+      "row": 2,
+      "w": 1,
+      "h": 1
+    },
+    "water.shore.n": {
+      "col": 0,
+      "row": 3,
+      "w": 1,
+      "h": 1
+    },
+    "water.shore.s": {
+      "col": 1,
+      "row": 3,
+      "w": 1,
+      "h": 1
+    },
+    "water.shore.e": {
+      "col": 2,
+      "row": 3,
+      "w": 1,
+      "h": 1
+    },
+    "water.shore.w": {
+      "col": 3,
+      "row": 3,
+      "w": 1,
+      "h": 1
+    },
+    "water.shore.outer.nw": {
+      "col": 4,
+      "row": 3,
+      "w": 1,
+      "h": 1
+    },
+    "water.shore.outer.ne": {
+      "col": 5,
+      "row": 3,
+      "w": 1,
+      "h": 1
+    },
+    "water.shore.outer.sw": {
+      "col": 6,
+      "row": 3,
+      "w": 1,
+      "h": 1
+    },
+    "water.shore.outer.se": {
+      "col": 7,
+      "row": 3,
+      "w": 1,
+      "h": 1
+    },
+    "water.shore.inner.nw": {
+      "col": 8,
+      "row": 3,
+      "w": 1,
+      "h": 1
+    },
+    "water.shore.inner.ne": {
+      "col": 9,
+      "row": 3,
+      "w": 1,
+      "h": 1
+    },
+    "water.shore.inner.sw": {
+      "col": 10,
+      "row": 3,
+      "w": 1,
+      "h": 1
+    },
+    "water.shore.inner.se": {
+      "col": 11,
+      "row": 3,
+      "w": 1,
+      "h": 1
+    },
+    "water.river.ns": {
+      "col": 12,
+      "row": 3,
+      "w": 1,
+      "h": 1
+    },
+    "water.river.ew": {
+      "col": 13,
+      "row": 3,
+      "w": 1,
+      "h": 1
+    },
+    "water.river.bend.ne": {
+      "col": 14,
+      "row": 3,
+      "w": 1,
+      "h": 1
+    },
+    "water.river.bend.es": {
+      "col": 15,
+      "row": 3,
+      "w": 1,
+      "h": 1
+    },
+    "water.river.bend.sw": {
+      "col": 0,
+      "row": 4,
+      "w": 1,
+      "h": 1
+    },
+    "water.river.bend.wn": {
+      "col": 1,
+      "row": 4,
+      "w": 1,
+      "h": 1
+    },
+    "water.river.fork.n": {
+      "col": 2,
+      "row": 4,
+      "w": 1,
+      "h": 1
+    },
+    "water.river.fork.e": {
+      "col": 3,
+      "row": 4,
+      "w": 1,
+      "h": 1
+    },
+    "water.river.fork.s": {
+      "col": 4,
+      "row": 4,
+      "w": 1,
+      "h": 1
+    },
+    "water.river.fork.w": {
+      "col": 5,
+      "row": 4,
+      "w": 1,
+      "h": 1
+    },
+    "water.river.cross": {
+      "col": 6,
+      "row": 4,
+      "w": 1,
+      "h": 1
+    },
+    "water.river.end.n": {
+      "col": 7,
+      "row": 4,
+      "w": 1,
+      "h": 1
+    },
+    "water.river.end.s": {
+      "col": 8,
+      "row": 4,
+      "w": 1,
+      "h": 1
+    },
+    "water.river.end.e": {
+      "col": 9,
+      "row": 4,
+      "w": 1,
+      "h": 1
+    },
+    "water.river.end.w": {
+      "col": 10,
+      "row": 4,
+      "w": 1,
+      "h": 1
+    },
+    "water.bridge.ew": {
+      "col": 11,
+      "row": 4,
+      "w": 1,
+      "h": 1
+    },
+    "water.bridge.ns": {
+      "col": 12,
+      "row": 4,
+      "w": 1,
+      "h": 1
+    },
+    "road.ns": {
+      "col": 13,
+      "row": 4,
+      "w": 1,
+      "h": 1
+    },
+    "road.ew": {
+      "col": 14,
+      "row": 4,
+      "w": 1,
+      "h": 1
+    },
+    "road.bend.ne": {
+      "col": 15,
+      "row": 4,
+      "w": 1,
+      "h": 1
+    },
+    "road.bend.es": {
+      "col": 0,
+      "row": 5,
+      "w": 1,
+      "h": 1
+    },
+    "road.bend.sw": {
+      "col": 1,
+      "row": 5,
+      "w": 1,
+      "h": 1
+    },
+    "road.bend.wn": {
+      "col": 2,
+      "row": 5,
+      "w": 1,
+      "h": 1
+    },
+    "road.junction.n": {
+      "col": 3,
+      "row": 5,
+      "w": 1,
+      "h": 1
+    },
+    "road.junction.e": {
+      "col": 4,
+      "row": 5,
+      "w": 1,
+      "h": 1
+    },
+    "road.junction.s": {
+      "col": 5,
+      "row": 5,
+      "w": 1,
+      "h": 1
+    },
+    "road.junction.w": {
+      "col": 6,
+      "row": 5,
+      "w": 1,
+      "h": 1
+    },
+    "road.cross": {
+      "col": 7,
+      "row": 5,
+      "w": 1,
+      "h": 1
+    },
+    "road.end.n": {
+      "col": 8,
+      "row": 5,
+      "w": 1,
+      "h": 1
+    },
+    "road.end.s": {
+      "col": 9,
+      "row": 5,
+      "w": 1,
+      "h": 1
+    },
+    "road.end.e": {
+      "col": 10,
+      "row": 5,
+      "w": 1,
+      "h": 1
+    },
+    "road.end.w": {
+      "col": 11,
+      "row": 5,
+      "w": 1,
+      "h": 1
+    },
+    "fence.ew": {
+      "col": 12,
+      "row": 5,
+      "w": 1,
+      "h": 1
+    },
+    "fence.ns": {
+      "col": 13,
+      "row": 5,
+      "w": 1,
+      "h": 1
+    },
+    "fence.corner.ne": {
+      "col": 14,
+      "row": 5,
+      "w": 1,
+      "h": 1
+    },
+    "fence.corner.es": {
+      "col": 15,
+      "row": 5,
+      "w": 1,
+      "h": 1
+    },
+    "fence.corner.sw": {
+      "col": 0,
+      "row": 6,
+      "w": 1,
+      "h": 1
+    },
+    "fence.corner.wn": {
+      "col": 1,
+      "row": 6,
+      "w": 1,
+      "h": 1
+    },
+    "fence.post": {
+      "col": 2,
+      "row": 6,
+      "w": 1,
+      "h": 1
+    },
+    "fence.gate": {
+      "col": 3,
+      "row": 6,
+      "w": 1,
+      "h": 1
+    },
+    "field.farm.1": {
+      "col": 4,
+      "row": 6,
+      "w": 1,
+      "h": 1
+    },
+    "field.farm.2": {
+      "col": 5,
+      "row": 6,
+      "w": 1,
+      "h": 1
+    },
+    "field.farm.3": {
+      "col": 6,
+      "row": 6,
+      "w": 1,
+      "h": 1
+    },
+    "overlay.blight.1": {
+      "col": 7,
+      "row": 6,
+      "w": 1,
+      "h": 1
+    },
+    "overlay.blight.2": {
+      "col": 8,
+      "row": 6,
+      "w": 1,
+      "h": 1
+    },
+    "overlay.blight.3": {
+      "col": 9,
+      "row": 6,
+      "w": 1,
+      "h": 1
+    },
+    "resource.wood": {
+      "col": 10,
+      "row": 6,
+      "w": 1,
+      "h": 1
+    },
+    "resource.stone": {
+      "col": 11,
+      "row": 6,
+      "w": 1,
+      "h": 1
+    },
+    "resource.herbs": {
+      "col": 12,
+      "row": 6,
+      "w": 1,
+      "h": 1
+    },
+    "resource.meat_hide": {
+      "col": 13,
+      "row": 6,
+      "w": 1,
+      "h": 1
+    },
+    "resource.ore": {
+      "col": 14,
+      "row": 6,
+      "w": 1,
+      "h": 1
+    },
+    "creature.player": {
+      "col": 15,
+      "row": 6,
+      "w": 1,
+      "h": 1
+    },
+    "creature.villager": {
+      "col": 0,
+      "row": 7,
+      "w": 1,
+      "h": 1
+    },
+    "enemy.wolf": {
+      "col": 1,
+      "row": 7,
+      "w": 1,
+      "h": 1
+    },
+    "enemy.bandit": {
+      "col": 2,
+      "row": 7,
+      "w": 1,
+      "h": 1
+    },
+    "enemy.blighted_boar": {
+      "col": 3,
+      "row": 7,
+      "w": 1,
+      "h": 1
+    },
+    "feature.standing_stone": {
+      "col": 4,
+      "row": 7,
+      "w": 1,
+      "h": 2
+    },
+    "building.cottage": {
+      "col": 5,
+      "row": 7,
+      "w": 3,
+      "h": 3
+    },
+    "building.forge": {
+      "col": 8,
+      "row": 7,
+      "w": 3,
+      "h": 3
+    },
+    "building.church": {
+      "col": 11,
+      "row": 7,
+      "w": 3,
+      "h": 4
+    }
+  }
+}

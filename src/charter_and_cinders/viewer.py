@@ -28,6 +28,7 @@ from charter_and_cinders.region import (
     region_of_world_tile,
     region_tile_info,
 )
+from charter_and_cinders.settings import set_tiles_chosen, tiles_chosen
 from charter_and_cinders.settlement_ui import (
     HOVER_DELAY_MS,
     LABEL_BG,
@@ -66,6 +67,18 @@ from charter_and_cinders.settlement_ui import (
 )
 from charter_and_cinders.settlements import TIER_BY_ID, TIER_IDS, settlement_at
 from charter_and_cinders.simulation import Simulation
+from charter_and_cinders.tiles import (
+    TILE_MAP_BG,
+    building_origin,
+    building_tile_name,
+    compose_map_tiles,
+    has_tile,
+    paint_region_tiles,
+    present_pixels,
+    region_ground_name,
+    tile_info,
+    tiles_ready,
+)
 from charter_and_cinders.world import TERRAIN_TYPES
 
 # Square 20 x 20 cells keep the text readable at 1080p.
@@ -145,6 +158,7 @@ class Viewer:
         self.tooltip_id = None
         self.tooltip_pointer = (MAP_LEFT, MAP_TOP)
         self._world_cache = None
+        self.use_tiles = tiles_chosen()
         self.add_log(f"{self.sim.date_text}: World created, seed {self.world.seed}.")
 
     # -- helpers ------------------------------------------------------------
@@ -571,6 +585,31 @@ class Viewer:
         elif self.confirm == "new_world":
             draw_confirm(console, "Make a new world?", "The current world will be replaced.")
 
+    def present(self, context, console, tileset):
+        """Show the console, or the console with region tiles painted on."""
+        if not self.tiles_on() or self.region is None:
+            present_console(context, console)
+            return
+        pixels = self.render_pixels(console, tileset)
+        present_pixels(context, pixels)
+
+    def render_pixels(self, console, tileset):
+        """RGBA picture of the current screen, used by the screenshot tools."""
+        if not self.tiles_on() or self.region is None:
+            return tileset.render(console)
+        cam_x, cam_y = self.cam_x, self.cam_y
+        seed = self.world.seed
+        settlements = self.sim.settlements
+        region = self.region
+
+        def paint(pixels):
+            paint_region_tiles(
+                pixels, region, settlements, cam_x, cam_y,
+                MAP_LEFT, MAP_TOP, MAP_WIDTH, MAP_HEIGHT, seed,
+            )
+
+        return compose_map_tiles(console, tileset, paint)
+
     def _camera(self, cursor_x, cursor_y, map_w, map_h):
         """Top-left corner of the visible part of the map, keeping the cursor in view."""
         cam_x = cursor_x - MAP_WIDTH // 2
@@ -597,6 +636,75 @@ class Viewer:
         console.rgb["bg"][top:top + rows, left:left + cols] = bg
         console.rgb["fg"][top:top + rows, left:left + cols] = fg
         console.ch[top:top + rows, left:left + cols] = chars
+
+    def tiles_on(self):
+        """Pixel tiles on the region map when the sheet loaded."""
+        return bool(self.use_tiles) and tiles_ready() and self.zoom == "region"
+
+    def toggle_tiles(self):
+        """Switch region tiles and text. T still advances the month."""
+        self.use_tiles = not self.use_tiles
+        set_tiles_chosen(self.use_tiles)
+        if self.use_tiles and not tiles_ready():
+            self.add_log("The tile sheet is missing, so the map stays in text.")
+        elif self.use_tiles:
+            self.add_log("Pixel tiles on. Press K for text.")
+        else:
+            self.add_log("Text glyphs on. Press K for tiles.")
+
+    def _paint_region_tiles(self, console):
+        """Blank region cells that will be covered by pixel tiles."""
+        h, w = self.region.terrain.shape
+        self.cam_x, self.cam_y = self._camera(self.rx, self.ry, w, h)
+        seed = self.world.seed
+        building_cells = set()
+        for settlement in region_settlements(
+            self.sim.settlements, self.region.region_x, self.region.region_y
+        ):
+            mx, my = settlement_region_pos(settlement)
+            building = building_tile_name(settlement)
+            if not has_tile(building):
+                continue
+            left, top = building_origin(mx, my, building)
+            info = tile_info(building) or {"w": 1, "h": 1}
+            for dy in range(int(info.get("h", 1))):
+                for dx in range(int(info.get("w", 1))):
+                    building_cells.add((left + dx, top + dy))
+            if "workshop" in (settlement.buildings or []) and building != "building.forge":
+                forge = tile_info("building.forge") or {"w": 3, "h": 3}
+                for dy in range(int(forge.get("h", 3))):
+                    for dx in range(int(forge.get("w", 3))):
+                        building_cells.add((mx + 2 + dx, my - 1 + dy))
+        for row in range(MAP_HEIGHT):
+            for col in range(MAP_WIDTH):
+                x = self.cam_x + col
+                y = self.cam_y + row
+                sx = MAP_LEFT + col
+                sy = MAP_TOP + row
+                if not (0 <= x < w and 0 <= y < h):
+                    continue
+                name = region_ground_name(self.region, x, y, seed)
+                if has_tile(name) or (x, y) in building_cells:
+                    console.ch[sy, sx] = ord(" ")
+                    console.rgb["fg"][sy, sx] = TILE_MAP_BG
+                    console.rgb["bg"][sy, sx] = TILE_MAP_BG
+                else:
+                    # Missing name: keep the old text glyph for this cell.
+                    terrain = self.region.terrain[y:y + 1, x:x + 1]
+                    river = self.region.river[y:y + 1, x:x + 1]
+                    self._paint_cell_text(console, terrain, river, sx, sy)
+
+    def _paint_cell_text(self, console, terrain, river, sx, sy):
+        bg = TERRAIN_BACKGROUNDS[terrain][0, 0]
+        fg = TERRAIN_FOREGROUNDS[terrain][0, 0]
+        char = TERRAIN_SYMBOLS[terrain][0, 0]
+        if bool(river[0, 0]):
+            bg = (28, 70, 130)
+            fg = (170, 220, 255)
+            char = ord("~")
+        console.rgb["bg"][sy, sx] = bg
+        console.rgb["fg"][sy, sx] = fg
+        console.ch[sy, sx] = char
 
     def _draw_world(self, console):
         terrain, river, glyphs = self._aggregated_world()
@@ -654,7 +762,10 @@ class Viewer:
     def _draw_region(self, console):
         h, w = self.region.terrain.shape
         self.cam_x, self.cam_y = self._camera(self.rx, self.ry, w, h)
-        self._paint(console, self.region.terrain, self.region.river, self.cam_x, self.cam_y)
+        if self.tiles_on():
+            self._paint_region_tiles(console)
+        else:
+            self._paint(console, self.region.terrain, self.region.river, self.cam_x, self.cam_y)
         self._draw_region_settlements(console)
         self._draw_cursor(console, MAP_LEFT + self.rx - self.cam_x, MAP_TOP + self.ry - self.cam_y)
         self._refresh_keyboard_tooltip()
@@ -693,6 +804,8 @@ class Viewer:
             x = MAP_LEFT + mx - self.cam_x
             y = MAP_TOP + my - self.cam_y
             if self._on_map(x, y):
+                if self.tiles_on() and has_tile(building_tile_name(settlement)):
+                    continue
                 self._draw_tier_glyph(console, x, y, settlement)
         for settlement in settlements:
             self._draw_settlement_label(console, settlement)
@@ -959,7 +1072,7 @@ def _run_viewer_window(viewer, max_frames=None, keys_for_test=None):
         while running:
             viewer.update_hover()
             viewer.draw(console)
-            present_console(context, console)
+            viewer.present(context, console, tileset)
             frames += 1
             if max_frames is not None and frames >= max_frames:
                 break
@@ -1090,6 +1203,10 @@ def _handle_event(viewer, context, event, keys, moves):
         viewer.add_log("Sound muted." if muted else "Sound on.")
         if not muted:
             audio.play_music("title")
+        return True
+    if key == keys.K:
+        # T advances the month, so K toggles tiles on the world viewer.
+        viewer.toggle_tiles()
         return True
 
     if viewer.panel_focus == "panel":

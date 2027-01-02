@@ -50,6 +50,8 @@ jobs:
             "charter_and_cinders\data\slice.json",
             "charter_and_cinders\data\slice_story.json",
             "charter_and_cinders\fonts\DejaVuSansMono.ttf",
+            "charter_and_cinders\assets\tiles\tileset_20.png",
+            "charter_and_cinders\assets\tiles\tileset_20.json",
             "assets\audio\title.ogg",
             "assets\images\title.jpg"
           )) {

@@ -14,6 +14,17 @@ from pathlib import Path
 
 import pygame
 
+from charter_and_cinders.settings import set_tiles_chosen, tiles_chosen
+from charter_and_cinders.tiles import (
+    TILE_SIZE,
+    building_origin,
+    building_tile_name,
+    draw_tile,
+    has_tile,
+    region_ground_name,
+    region_water_mask,
+    tiles_ready,
+)
 from charter_and_cinders.web_assets import find_title_audio, find_title_image
 from charter_and_cinders.web_camera import (
     TAP_SLOP_CSS_PX,
@@ -131,6 +142,55 @@ def _terrain_surface(terrain, river):
     return surface
 
 
+def _rgba_surface(array):
+    """Copy an RGBA numpy array into a pygame surface."""
+    import numpy as np
+
+    pixels = np.ascontiguousarray(array)
+    height, width = pixels.shape[:2]
+    surface = pygame.image.frombuffer(pixels.tobytes(), (width, height), "RGBA")
+    return surface.convert_alpha()
+
+
+def _tile_region_surface(region, settlements, seed):
+    """Paint one region with the 20 px tile sheet, or None if tiles cannot load."""
+    if region is None or not tiles_ready():
+        return None
+    import numpy as np
+
+    from charter_and_cinders.settlement_ui import (
+        region_settlements,
+        settlement_region_pos,
+    )
+    from charter_and_cinders.world import TERRAIN_TYPES
+
+    height, width = region.terrain.shape
+    pixels = np.zeros((height * TILE_SIZE, width * TILE_SIZE, 4), dtype=np.uint8)
+    water = region_water_mask(region)
+    for y in range(height):
+        for x in range(width):
+            name = region_ground_name(region, x, y, seed, water)
+            if draw_tile(pixels, name, x, y):
+                continue
+            # Missing name: keep a flat terrain colour for that cell.
+            if region.river[y, x]:
+                colour = RIVER
+            else:
+                colour = TERRAIN_TYPES[int(region.terrain[y, x])]["colour"]
+            pixels[y * TILE_SIZE:(y + 1) * TILE_SIZE, x * TILE_SIZE:(x + 1) * TILE_SIZE, 0] = colour[0]
+            pixels[y * TILE_SIZE:(y + 1) * TILE_SIZE, x * TILE_SIZE:(x + 1) * TILE_SIZE, 1] = colour[1]
+            pixels[y * TILE_SIZE:(y + 1) * TILE_SIZE, x * TILE_SIZE:(x + 1) * TILE_SIZE, 2] = colour[2]
+            pixels[y * TILE_SIZE:(y + 1) * TILE_SIZE, x * TILE_SIZE:(x + 1) * TILE_SIZE, 3] = 255
+    for settlement in region_settlements(settlements, region.region_x, region.region_y):
+        mx, my = settlement_region_pos(settlement)
+        building = building_tile_name(settlement)
+        left, top = building_origin(mx, my, building)
+        draw_tile(pixels, building, left, top)
+        if "workshop" in (settlement.buildings or []) and building != "building.forge":
+            draw_tile(pixels, "building.forge", mx + 2, my - 1)
+    return _rgba_surface(pixels)
+
+
 class TitleAudio:
     """Browser wrapper around the shared music API.
 
@@ -185,6 +245,8 @@ class WebGame:
         self.tile_size = 4.0
         self.world_surface = None
         self.region_surface = None
+        self.region_tile_surface = None
+        self.use_tiles = tiles_chosen()
         self.message = ""
         self.audio = None
         self.title_image = None
@@ -414,6 +476,7 @@ class WebGame:
         self.sim = None
         self.world_surface = None
         self.region_surface = None
+        self.region_tile_surface = None
         self.scaled_surface = None
         self.scaled_key = None
         self.scaled_origin = (0, 0)
@@ -535,6 +598,7 @@ class WebGame:
         self.zoom = "world"
         self.region = None
         self.region_surface = None
+        self.region_tile_surface = None
         self.tile_x = self.sim.world.width // 2
         self.tile_y = self.sim.world.height // 2
         self.selected = None
@@ -572,6 +636,7 @@ class WebGame:
         region_x, region_y = region_of_world_tile(world_x, world_y)
         self.region = generate_region(self.sim.world, region_x, region_y)
         self.region_surface = _terrain_surface(self.region.terrain, self.region.river)
+        self.region_tile_surface = _tile_region_surface(self.region, self.sim.settlements, self.sim.world.seed)
         self.zoom = "region"
         self.tile_x = (world_x % 10) * 10 + 5
         self.tile_y = (world_y % 10) * 10 + 5
@@ -583,6 +648,18 @@ class WebGame:
         self._rebuild_buttons()
         self._fit_map()
         self._centre_on_tile(self.tile_x, self.tile_y)
+
+    def toggle_tiles(self):
+        """Switch region tiles and the old colour map. The choice is saved."""
+        self.use_tiles = not self.use_tiles
+        set_tiles_chosen(self.use_tiles)
+        self.scaled_key = None
+        if self.use_tiles and not tiles_ready():
+            self.message = "The tile sheet is missing, so the map stays in text."
+        elif self.use_tiles:
+            self.message = "Pixel tiles on."
+        else:
+            self.message = "Text map on."
 
     def leave_region(self):
         if self.zoom != "region" or self.region is None:
@@ -832,7 +909,16 @@ class WebGame:
             self.view_surface = pygame.Surface((mw, mh))
         view = self.view_surface
         view.fill((12, 28, 48))
-        source = self.region_surface if self.zoom == "region" else self.world_surface
+        tiles_on = (
+            self.zoom == "region"
+            and self.use_tiles
+            and tiles_ready()
+            and self.region_tile_surface is not None
+        )
+        source = self.region_tile_surface if tiles_on else (
+            self.region_surface if self.zoom == "region" else self.world_surface
+        )
+        source_tile_px = TILE_SIZE if tiles_on else 1
         if source is not None:
             map_w, map_h = self._map_size()
             pixel_w = max(1, int(map_w * self.tile_size))
@@ -848,14 +934,18 @@ class WebGame:
             if src_right > src_left and src_bottom > src_top:
                 cache_key = (
                     self.zoom, round(self.tile_size, 3), src_left, src_top,
-                    src_right, src_bottom, id(source),
+                    src_right, src_bottom, id(source), tiles_on,
                 )
                 if self.scaled_key != cache_key or self.scaled_surface is None:
-                    piece = source.subsurface(
-                        (src_left, src_top, src_right - src_left, src_bottom - src_top)
-                    )
+                    piece = source.subsurface((
+                        src_left * source_tile_px,
+                        src_top * source_tile_px,
+                        (src_right - src_left) * source_tile_px,
+                        (src_bottom - src_top) * source_tile_px,
+                    ))
                     dest_w = max(1, int(round((src_right - src_left) * scale_x)))
                     dest_h = max(1, int(round((src_bottom - src_top) * scale_y)))
+                    # Nearest neighbour keeps the 20 px art sharp.
                     self.scaled_surface = pygame.transform.scale(piece, (dest_w, dest_h))
                     self.scaled_key = cache_key
                     self.scaled_origin = (src_left * scale_x, src_top * scale_y)
@@ -920,8 +1010,13 @@ class WebGame:
                 continue
             if len(cluster["keys"]) == 1:
                 settlement = self._settlement_by_id[cluster["keys"][0]]
-                sprite = _badge_sprite(TIER_BY_ID[settlement.tier], radius)
-                view.blit(sprite, sprite.get_rect(center=(int(cx), int(cy))))
+                tiles_on = (
+                    self.zoom == "region" and self.use_tiles and tiles_ready()
+                    and has_tile(building_tile_name(settlement))
+                )
+                if not tiles_on:
+                    sprite = _badge_sprite(TIER_BY_ID[settlement.tier], radius)
+                    view.blit(sprite, sprite.get_rect(center=(int(cx), int(cy))))
                 if self.zoom == "region":
                     label = name_font.render(settlement.name, True, PARCHMENT)
                     plate = pygame.Surface((label.get_width() + 8, label.get_height() + 4))
@@ -1017,6 +1112,9 @@ class WebGame:
             self.panel_key = key
         self.screen.blit(self.panel_surface, (px, py))
         self._draw_panel_button(self.layout["legend"], "Legend")
+        if "tiles" in self.layout:
+            tile_label = "Tile" if self.use_tiles and tiles_ready() else "Text"
+            self._draw_panel_button(self.layout["tiles"], tile_label)
         self._draw_mute()
 
     def _draw_bar(self):
@@ -1223,6 +1321,12 @@ class WebGame:
         if lx <= x <= lx + lw and ly <= y <= ly + lh:
             self.legend_open = True
             return
+        tiles_rect = self.layout.get("tiles")
+        if tiles_rect is not None:
+            tx, ty, tw, th = tiles_rect
+            if tx <= x <= tx + tw and ty <= y <= ty + th:
+                self.toggle_tiles()
+                return
         if self._mute_hit(x, y):
             self.audio.toggle_mute()
             return
@@ -1285,6 +1389,9 @@ class WebGame:
             self.leave_region()
         elif key == pygame.K_t:
             self.advance(12 if shift else 1)
+        elif key == pygame.K_k:
+            # T still advances the month, so K toggles tiles on the phone map.
+            self.toggle_tiles()
         elif key == pygame.K_r:
             return self.new_world()
         elif key == pygame.K_m:
