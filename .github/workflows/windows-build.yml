@@ -49,11 +49,15 @@ jobs:
             "charter_and_cinders\data\settlements.json",
             "charter_and_cinders\data\slice.json",
             "charter_and_cinders\data\slice_story.json",
+            "charter_and_cinders\data\slice_dialogue.json",
             "charter_and_cinders\fonts\DejaVuSansMono.ttf",
             "charter_and_cinders\assets\tiles\tileset_20.png",
             "charter_and_cinders\assets\tiles\tileset_20.json",
             "assets\audio\title.ogg",
-            "assets\images\title.jpg"
+            "assets\audio\slice\amb_local.ogg",
+            "assets\images\title.jpg",
+            "assets\images\dialogue\portraits\reeve.png",
+            "assets\images\dialogue\backdrops\town_square.jpg"
           )) {
             $path = Join-Path $internal $needed
             if (-not (Test-Path $path)) { throw "Frozen package data missing: $needed" }
@@ -74,6 +78,9 @@ jobs:
           New-Item -ItemType Directory -Path $smoke | Out-Null
           Copy-Item -Recurse $bundle (Join-Path $smoke "CharterAndCinders")
           $runDir = Join-Path $smoke "CharterAndCinders"
+          if (Test-Path "assets") {
+            Copy-Item -Recurse "assets" (Join-Path $runDir "assets")
+          }
           Push-Location $runDir
           try {
             & ".\CharterAndCinders-console.exe" --simulate 12 --seed 7
@@ -92,6 +99,14 @@ jobs:
             & ".\CharterAndCinders-console.exe" --minigames
             if ($LASTEXITCODE -ne 0) { throw "Minigames smoke failed with exit code $LASTEXITCODE" }
             Remove-Item Env:CHARTER_SMOKE_FRAMES
+
+            $env:CHARTER_SLICE_SMOKE = "1"
+            $env:CHARTER_SETTINGS_PATH = Join-Path $runDir "smoke_settings.json"
+            # No flags: the frozen exe must start the slice, same as a double-click.
+            & ".\CharterAndCinders-console.exe" --seed 7
+            if ($LASTEXITCODE -ne 0) { throw "Slice smoke failed with exit code $LASTEXITCODE" }
+            Remove-Item Env:CHARTER_SLICE_SMOKE
+            Remove-Item Env:CHARTER_SETTINGS_PATH
           }
           finally {
             Pop-Location

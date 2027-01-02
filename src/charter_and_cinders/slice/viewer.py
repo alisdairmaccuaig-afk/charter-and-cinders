@@ -4,6 +4,7 @@ Drawing and keys live here. Rules stay in game.py so tests can run
 without a window.
 """
 
+import os
 import time
 
 import tcod
@@ -1561,6 +1562,8 @@ class SliceViewer:
 def run_slice(seed=42, settlement=None, world=None, settlements=None,
               max_frames=None, keys_for_test=None, text_for_test=None):
     """Open the slice window. Test arguments stop the loop early."""
+    if os.environ.get("CHARTER_SLICE_SMOKE") == "1":
+        return _run_slice_smoke(seed)
     viewer = SliceViewer(seed=seed, settlement=settlement, world=world, settlements=settlements)
     tileset = load_tileset()
     window_w, window_h = starting_window_size()
@@ -1623,6 +1626,61 @@ def run_slice(seed=42, settlement=None, world=None, settlements=None,
                 viewer.handle_text(text_for_test)
                 text_for_test = None
     audio.play_music("title")
+    return viewer
+
+
+def _run_slice_smoke(seed=42):
+    """Headless frozen-build check: tile frame, text frame, then a dialogue scene."""
+    from charter_and_cinders.slice.dialogue_art import (
+        find_dialogue_asset,
+        load_backdrop,
+        load_portrait,
+    )
+    from charter_and_cinders.tiles import tiles_ready
+
+    if not tiles_ready():
+        raise SystemExit("Slice smoke failed: the tile sheet did not load.")
+    viewer = SliceViewer(seed=seed)
+    viewer.house_name = viewer.house_name or "Smoke"
+    viewer.start_new()
+    viewer.use_tiles = True
+    if not viewer.tiles_on():
+        raise SystemExit("Slice smoke failed: tile mode did not start.")
+    tileset = load_tileset()
+    window_w, window_h = starting_window_size()
+    flags = tcod.sdl.video.WindowFlags.RESIZABLE
+    with tcod.context.new(width=window_w, height=window_h, tileset=tileset,
+                          title="Charter & Cinders — slice smoke",
+                          sdl_window_flags=flags):
+        console = tcod.console.Console(WINDOW_COLUMNS, WINDOW_ROWS)
+        viewer.draw(console)
+        tile_frame = viewer.render_pixels(console, tileset)
+        if tile_frame is None:
+            raise SystemExit("Slice smoke failed: tile-mode frame was empty.")
+        viewer.toggle_tiles()
+        if viewer.tiles_on():
+            raise SystemExit("Slice smoke failed: T did not switch to text.")
+        viewer.draw(console)
+        text_frame = viewer.render_pixels(console, tileset)
+        if text_frame is None:
+            raise SystemExit("Slice smoke failed: text-mode frame was empty.")
+        if not viewer.game.open_settlement():
+            raise SystemExit("Slice smoke failed: could not enter the settlement.")
+        viewer.screen = "settlement"
+        viewer._start_talk("reeve")
+        if not viewer.dialogue_open():
+            raise SystemExit("Slice smoke failed: N talk did not open a dialogue scene.")
+        if find_dialogue_asset("portraits", "reeve") is None:
+            raise SystemExit("Slice smoke failed: the reeve portrait is missing.")
+        if find_dialogue_asset("backdrops", "town_square") is None:
+            raise SystemExit("Slice smoke failed: the town square backdrop is missing.")
+        load_portrait("reeve")
+        load_backdrop("reeve")
+        viewer.draw(console)
+        dialogue_frame = viewer.render_pixels(console, tileset)
+        if dialogue_frame is None:
+            raise SystemExit("Slice smoke failed: dialogue frame was empty.")
+    print("Slice smoke: tile frame, text frame and dialogue scene OK")
     return viewer
 
 

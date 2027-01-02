@@ -5,6 +5,7 @@ The Lead Artist can drop a title picture at assets/images/title.jpg.
 If a file is missing, the game still runs: silent, with a plain title screen.
 """
 
+import sys
 from pathlib import Path
 
 TITLE_AUDIO_NAMES = ("title.ogg",)
@@ -24,6 +25,11 @@ def candidate_roots(extra_roots=None, include_defaults=True):
     roots.append(Path.cwd())
     # pygbag unpacks the app next to main.py, which is the working folder.
     roots.append(here.parent)
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            roots.append(Path(meipass))
+        roots.append(Path(sys.executable).resolve().parent)
     unique = []
     for root in roots:
         if root not in unique:

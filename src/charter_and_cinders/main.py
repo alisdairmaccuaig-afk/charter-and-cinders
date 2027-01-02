@@ -10,6 +10,7 @@ Examples:
 """
 
 import argparse
+import sys
 
 from charter_and_cinders.region import region_grid_size
 from charter_and_cinders.world import TERRAIN_TYPES
@@ -80,9 +81,19 @@ def main():
                         help="open the minigame launcher instead of the world map")
     parser.add_argument("--slice", action="store_true",
                         help="play a life on a local map (the first playable slice)")
+    parser.add_argument("--map", action="store_true",
+                        help="open the world map")
     args = parser.parse_args()
 
-    if args.slice:
+    # Double-clicking the frozen Windows exe has no flags, so start the slice.
+    frozen_slice = (
+        getattr(sys, "frozen", False)
+        and not args.map
+        and not args.minigames
+        and args.simulate is None
+        and not args.export
+    )
+    if args.slice or frozen_slice:
         from charter_and_cinders.slice.viewer import run_slice
         run_slice(args.seed)
     elif args.minigames:
