@@ -279,19 +279,18 @@ def draw_tile_ring(dest, cell_x, cell_y, colour, origin_x=0, origin_y=0):
 
 
 def draw_player_mark(dest, cell_x, cell_y, origin_x=0, origin_y=0):
-    """Draw the player, then ui.select or a cream outline on top."""
+    """Draw the player, then ui.select and a cream edge so the tile is obvious."""
     drawn = draw_tile(dest, "player", cell_x, cell_y, origin_x, origin_y)
     if sheet_has("ui.select"):
         draw_tile(dest, "ui.select", cell_x, cell_y, origin_x, origin_y)
-    else:
-        draw_tile_ring(dest, cell_x, cell_y, PLAYER_RING, origin_x, origin_y)
+    draw_tile_ring(dest, cell_x, cell_y, PLAYER_RING, origin_x, origin_y)
     return drawn
 
 
 def draw_enemy_mark(dest, cell_x, cell_y, origin_x=0, origin_y=0):
-    """ui.target, or a thin red outline when that sprite is missing."""
+    """ui.target plus a thin red edge, or the edge alone if the sprite is missing."""
     if sheet_has("ui.target"):
-        return draw_tile(dest, "ui.target", cell_x, cell_y, origin_x, origin_y)
+        draw_tile(dest, "ui.target", cell_x, cell_y, origin_x, origin_y)
     draw_tile_ring(dest, cell_x, cell_y, ENEMY_RING, origin_x, origin_y)
     return True
 

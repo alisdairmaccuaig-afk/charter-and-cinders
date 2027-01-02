@@ -89,6 +89,10 @@ def generate_local_map(world, settlement, rng):
             if kind is not None:
                 resources[y][x] = {"kind": kind, "charges": charges}
 
+    # The spawn rolls stay the same, then the nodes are packed into lumps
+    # so stone and ore read as quarries rather than salt-and-pepper.
+    resources = _cluster_resources(resources, terrain, home_x, home_y, clear)
+
     enemies = _place_enemies(width, height, home_x, home_y, terrain, rng, cfg)
     return {
         "width": width,
@@ -192,6 +196,65 @@ def _merge_small_patches_once(terrain, minimum):
                 grid[cy][cx] = replacement
             changed = True
     return grid, changed
+
+
+def _cluster_resources(resources, terrain, home_x, home_y, clear):
+    """Pull isolated resource nodes next to a neighbour of the same kind.
+
+    The node count stays the same, and a node only moves a short way, so
+    gathering stays close to the old map while the sprites read as groups.
+    """
+    height = len(resources)
+    width = len(resources[0]) if height else 0
+
+    def free(x, y):
+        if not (0 <= x < width and 0 <= y < height):
+            return False
+        if resources[y][x] is not None:
+            return False
+        if abs(x - home_x) <= clear and abs(y - home_y) <= clear:
+            return False
+        return terrain[y][x] not in BLOCKED
+
+    def same_neighbour(x, y, kind):
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nx, ny = x + dx, y + dy
+            if 0 <= nx < width and 0 <= ny < height:
+                node = resources[ny][nx]
+                if node is not None and node["kind"] == kind:
+                    return True
+        return False
+
+    for _ in range(4):
+        moved = False
+        for y in range(height):
+            for x in range(width):
+                node = resources[y][x]
+                if node is None or same_neighbour(x, y, node["kind"]):
+                    continue
+                best = None
+                best_dist = 99
+                for ny in range(max(0, y - 3), min(height, y + 4)):
+                    for nx in range(max(0, x - 3), min(width, x + 4)):
+                        other = resources[ny][nx]
+                        if other is None or other["kind"] != node["kind"]:
+                            continue
+                        dist = abs(nx - x) + abs(ny - y)
+                        if 0 < dist < best_dist:
+                            best = (nx, ny)
+                            best_dist = dist
+                if best is None:
+                    continue
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    tx, ty = best[0] + dx, best[1] + dy
+                    if free(tx, ty):
+                        resources[ty][tx] = node
+                        resources[y][x] = None
+                        moved = True
+                        break
+        if not moved:
+            break
+    return resources
 
 
 def _resource_for_tile(terrain, on_river, terrain_resources, spawn, rng):

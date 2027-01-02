@@ -89,7 +89,21 @@ def main():
     local.start_new()
     local.use_tiles = True
     local.draw(console)
-    save_pixels(local.render_pixels(console, tileset), OUT / "local_after.png")
+    after = local.render_pixels(console, tileset)
+    save_pixels(after, OUT / "local_after.png")
+    # A 3x crop around the player, so the cream select ring is easy to check.
+    from charter_and_cinders.settlement_ui import MAP_LEFT, MAP_TOP
+    from charter_and_cinders.slice.viewer import _camera
+    game = local.game
+    cam_x, cam_y = _camera(game.player["x"], game.player["y"], game.local_map["width"], game.local_map["height"])
+    px = (MAP_LEFT + game.player["x"] - cam_x) * TILE_SIZE
+    py = (MAP_TOP + game.player["y"] - cam_y) * TILE_SIZE
+    image = Image.fromarray(np.asarray(after), mode="RGBA")
+    crop = image.crop((max(0, px - 80), max(0, py - 80), px + 100, py + 100))
+    crop = crop.resize((crop.width * 3, crop.height * 3), Image.Resampling.NEAREST)
+    crop_path = OUT / "local_after_player_3x.png"
+    crop.save(crop_path)
+    print(f"Saved {crop_path} ({crop.size[0]} x {crop.size[1]})")
 
     region = Viewer(42)
     region.use_tiles = True

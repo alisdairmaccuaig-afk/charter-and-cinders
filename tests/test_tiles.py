@@ -121,6 +121,31 @@ def _patch_sizes(terrain):
     return sizes
 
 
+def test_local_resources_are_clustered_and_match_the_glyph_count():
+    viewer = SliceViewer(seed=42)
+    viewer.house_name = "Ashford"
+    viewer.start_new()
+    local = viewer.game.local_map
+    count = sum(1 for row in local["resources"] for node in row if node)
+    # Same spawn rolls as the glyph map: seed 42 still has 870 nodes.
+    assert count == 870
+    isolated = 0
+    for y in range(local["height"]):
+        for x in range(local["width"]):
+            if not local["resources"][y][x]:
+                continue
+            near = False
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nx, ny = x + dx, y + dy
+                if 0 <= nx < local["width"] and 0 <= ny < local["height"] and local["resources"][ny][nx]:
+                    near = True
+            if not near:
+                isolated += 1
+    # Clustering pulls most lone nodes into a group. A few stay alone when
+    # no matching neighbour is close enough to join.
+    assert isolated < count // 3
+
+
 def test_local_terrain_comes_in_patches():
     from charter_and_cinders.settlements import place_settlements
     from charter_and_cinders.slice.game import new_game, pick_settlement
