@@ -108,7 +108,7 @@ def format_report(seed=42):
             lines.append(f"    {cause}: {bot['causes'][cause]}")
     lines.append("")
     lines.append("Several seeds:")
-    for seed_value, result in multi_seed_balance(runs=4):
+    for seed_value, result in multi_seed_balance(runs=8):
         causes = ", ".join(
             f"{cause} {result['causes'][cause]}"
             for cause in ("wolf", "bandit", "blighted_boar", "starvation", "old_age", "still alive")

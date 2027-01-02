@@ -101,7 +101,7 @@
   "marriage": {
     "coin_cost": 14,
     "reputation_needed": 5,
-    "child_delay_seasons": 1,
+    "child_chance_per_season": 0.058,
     "candidate_count": 3
   },
   "succession": {

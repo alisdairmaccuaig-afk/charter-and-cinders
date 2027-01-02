@@ -363,16 +363,21 @@ class SliceGame:
             self._maybe_old_age()
 
     def _maybe_birth(self):
-        due = self.player["child_due_season"]
-        if due is None or self.player["has_child"] or self.season < due:
+        """After marriage, each season may bring another child."""
+        if not self.player["married"]:
+            return
+        chance = self.cfg["marriage"]["child_chance_per_season"]
+        if self.rng.random() >= chance:
             return
         # The child may be either sex; pick freely so names stay varied.
         gender = "female" if self.rng.randrange(2) else "male"
         child = self._pick_name(gender)
-        self.player["has_child"] = True
-        self.player["child_name"] = child
-        self.player["child_gender"] = gender
         self.children.append({"name": child, "gender": gender, "alive": True})
+        eldest = self._eldest_living_child()
+        self.player["has_child"] = eldest is not None
+        if eldest is not None:
+            self.player["child_name"] = eldest["name"]
+            self.player["child_gender"] = eldest.get("gender")
         self._note_deed(f"the birth of {child}")
         self.add_log(f"A child is born: {child}.")
 
@@ -714,8 +719,6 @@ class SliceGame:
         self.player["married"] = True
         self.player["spouse"] = spouse
         self.player["spouse_trait"] = chosen["trait"]
-        delay = self.cfg["marriage"]["child_delay_seasons"]
-        self.player["child_due_season"] = self.season + delay
         self._note_deed(f"marrying {spouse}")
         self.add_log(f"You marry {spouse}.")
         self.actions += 1

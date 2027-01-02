@@ -467,6 +467,30 @@ def test_succession_lists_each_item_and_coin_once():
     assert text == "3 wood, 2 herbs, 2 food, bandage, tool"
 
 
+def test_birth_chance_allows_several_children_and_the_eldest_is_heir():
+    game = _house(35)
+    marriage = game.cfg["marriage"]
+    assert "child_chance_per_season" in marriage
+    assert marriage["coin_cost"] == 14
+    old_chance = marriage["child_chance_per_season"]
+    try:
+        game.player["married"] = True
+        marriage["child_chance_per_season"] = 0
+        game._maybe_birth()
+        assert game.children == []
+        marriage["child_chance_per_season"] = 1
+        game._maybe_birth()
+        game._maybe_birth()
+        assert len(game.children) == 2
+        eldest = game.children[0]["name"]
+        assert game.player["child_name"] == eldest
+        game.children[0]["alive"] = False
+        heir = game._eldest_living_child()
+        assert heir["name"] == game.children[1]["name"]
+    finally:
+        marriage["child_chance_per_season"] = old_chance
+
+
 def test_rest_eats_a_ration_and_starving_rest_does_not_heal():
     game = _house(33)
     game.screen = "settlement"
