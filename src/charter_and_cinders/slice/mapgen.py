@@ -72,6 +72,10 @@ def generate_local_map(world, settlement, rng):
         river.append(river_row)
         resources.append(resource_row)
 
+    # The first pass still uses the same random rolls as before. Two
+    # neighbour votes then pull scattered cells into patches of 6+ tiles.
+    terrain = _smooth_terrain_patches(terrain, passes=2, minimum=6)
+
     home_x = width // 2
     home_y = height // 2
     for y in range(height):
@@ -97,6 +101,97 @@ def generate_local_map(world, settlement, rng):
         "home_y": home_y,
         "home_terrain": home_terrain,
     }
+
+
+def _smooth_terrain_patches(terrain, passes=2, minimum=6):
+    """Turn salt-and-pepper terrain into lumps, without new random rolls.
+
+    Each pass lets a lone cell join the terrain most of its neighbours
+    already have. After that, leftover specks smaller than `minimum`
+    tiles merge into the surrounding ground.
+    """
+    height = len(terrain)
+    width = len(terrain[0]) if height else 0
+    grid = [row[:] for row in terrain]
+    for _ in range(passes):
+        nxt = [row[:] for row in grid]
+        for y in range(height):
+            for x in range(width):
+                counts = {}
+                for dy in (-1, 0, 1):
+                    for dx in (-1, 0, 1):
+                        if dx == 0 and dy == 0:
+                            continue
+                        nx, ny = x + dx, y + dy
+                        if 0 <= nx < width and 0 <= ny < height:
+                            kind = grid[ny][nx]
+                            counts[kind] = counts.get(kind, 0) + 1
+                if not counts:
+                    continue
+                best = max(counts, key=lambda kind: (counts[kind], kind))
+                same = counts.get(grid[y][x], 0)
+                # Only lone cells join a neighbour. A stricter vote ate whole
+                # woods patches and changed how much the player could gather.
+                if same <= 1 and counts[best] >= 5:
+                    nxt[y][x] = best
+        grid = nxt
+    return _merge_small_patches(grid, minimum)
+
+
+def _merge_small_patches(terrain, minimum):
+    """Replace connected patches smaller than `minimum` with nearby terrain.
+
+    One pass can leave a new speck behind, so the merge repeats until every
+    patch is large enough or the map stops changing.
+    """
+    grid = [row[:] for row in terrain]
+    for _ in range(8):
+        grid, changed = _merge_small_patches_once(grid, minimum)
+        if not changed:
+            break
+    return grid
+
+
+def _merge_small_patches_once(terrain, minimum):
+    """One pass of small-patch merging. Returns the grid and whether it changed."""
+    height = len(terrain)
+    width = len(terrain[0]) if height else 0
+    grid = [row[:] for row in terrain]
+    seen = [[False] * width for _ in range(height)]
+    changed = False
+    for y in range(height):
+        for x in range(width):
+            if seen[y][x]:
+                continue
+            kind = grid[y][x]
+            cells = []
+            stack = [(x, y)]
+            seen[y][x] = True
+            while stack:
+                cx, cy = stack.pop()
+                cells.append((cx, cy))
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    nx, ny = cx + dx, cy + dy
+                    if 0 <= nx < width and 0 <= ny < height and not seen[ny][nx]:
+                        if grid[ny][nx] == kind:
+                            seen[ny][nx] = True
+                            stack.append((nx, ny))
+            if len(cells) >= minimum:
+                continue
+            votes = {}
+            for cx, cy in cells:
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    nx, ny = cx + dx, cy + dy
+                    if 0 <= nx < width and 0 <= ny < height and grid[ny][nx] != kind:
+                        other = grid[ny][nx]
+                        votes[other] = votes.get(other, 0) + 1
+            if not votes:
+                continue
+            replacement = max(votes, key=lambda name: (votes[name], name))
+            for cx, cy in cells:
+                grid[cy][cx] = replacement
+            changed = True
+    return grid, changed
 
 
 def _resource_for_tile(terrain, on_river, terrain_resources, spawn, rng):

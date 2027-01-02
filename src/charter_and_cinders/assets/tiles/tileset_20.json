@@ -2,7 +2,7 @@
   "_note": "Charter & Cinders 20x20 tile sheet (Isla, Lead Artist, first batch). Each entry: col/row = top-left cell on the 20 px grid, w/h = size in tiles. Pixel rect = (col*20, row*20, w*20, h*20).",
   "tile_size": 20,
   "columns": 16,
-  "rows": 11,
+  "rows": 12,
   "image": "tileset_20.png",
   "tiles": {
     "terrain.grassland.1": {
@@ -724,6 +724,36 @@
       "row": 7,
       "w": 3,
       "h": 4
+    },
+    "terrain.hills.soft.1": {
+      "col": 0,
+      "row": 11,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.hills.soft.2": {
+      "col": 1,
+      "row": 11,
+      "w": 1,
+      "h": 1
+    },
+    "terrain.hills.soft.3": {
+      "col": 2,
+      "row": 11,
+      "w": 1,
+      "h": 1
+    },
+    "ui.select": {
+      "col": 3,
+      "row": 11,
+      "w": 1,
+      "h": 1
+    },
+    "ui.target": {
+      "col": 4,
+      "row": 11,
+      "w": 1,
+      "h": 1
     }
   }
 }

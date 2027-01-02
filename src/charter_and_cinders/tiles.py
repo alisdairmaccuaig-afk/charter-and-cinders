@@ -21,9 +21,12 @@ NAME_ALIASES = {
 }
 # Dark plate behind resources and enemies, matching the old text map.
 PLATE_COLOUR = (24, 20, 18, 255)
-# Gold plate so the player stays easy to spot on any ground.
-PLAYER_PLATE = (92, 64, 18, 255)
-PLAYER_EDGE = (255, 220, 96, 255)
+# Cream ring around the player, matching the old @ colour.
+PLAYER_RING = (255, 235, 180, 255)
+# Thin red ring around nearby enemies.
+ENEMY_RING = (215, 70, 55, 255)
+# Local ground is drawn a little darker so sprites stand out.
+GROUND_DARKEN = 0.85
 
 _SHEET = None
 _TILES = None
@@ -99,14 +102,23 @@ def resolve_name(name):
     return NAME_ALIASES.get(name, name)
 
 
-def has_tile(name):
-    """True when this name (or its alias) is on the sheet."""
+def sheet_has(name):
+    """True when the name is on the sheet. Does not record a missing name.
+
+    Optional art, such as terrain.hills.soft or ui.select, uses this so a
+    missing extra tile does not count as a broken lookup.
+    """
     if not load_tiles():
         return False
-    resolved = resolve_name(name)
-    if resolved in _TILES:
+    return resolve_name(name) in _TILES
+
+
+def has_tile(name):
+    """True when this name (or its alias) is on the sheet."""
+    if sheet_has(name):
         return True
-    _note_missing(name)
+    if load_tiles():
+        _note_missing(name)
     return False
 
 
@@ -128,20 +140,34 @@ def _note_missing(name):
         _ASKED_MISSING.add(str(name))
 
 
-def terrain_variant(x, y, seed):
+def _tile_hash(x, y, seed):
+    """A stable number for one cell, used to pick a terrain variant."""
+    n = (int(x) * 374761393 + int(y) * 668265263 + int(seed) * 1274126177) & 0xFFFFFFFF
+    n = (n ^ (n >> 13)) * 1274126177 & 0xFFFFFFFF
+    return n
+
+
+def terrain_variant(x, y, seed, weighted=False):
     """Pick .1, .2 or .3 from the cell and the map seed.
 
     The same cell always gets the same variant, so the map does not flicker
-    when the camera moves or the window redraws.
+    when the camera moves or the window redraws. The local map weights the
+    pictures: about 80% variant 1, 15% variant 2 and 5% variant 3.
     """
-    n = (int(x) * 374761393 + int(y) * 668265263 + int(seed) * 1274126177) & 0xFFFFFFFF
-    n = (n ^ (n >> 13)) * 1274126177 & 0xFFFFFFFF
-    return 1 + (n % 3)
+    n = _tile_hash(x, y, seed)
+    if not weighted:
+        return 1 + (n % 3)
+    roll = n % 100
+    if roll < 80:
+        return 1
+    if roll < 95:
+        return 2
+    return 3
 
 
-def terrain_tile_name(terrain_id, x, y, seed):
+def terrain_tile_name(terrain_id, x, y, seed, weighted=False):
     """terrain.woods.2 and similar, from the terrain id and the cell."""
-    variant = terrain_variant(x, y, seed)
+    variant = terrain_variant(x, y, seed, weighted=weighted)
     return f"terrain.{terrain_id}.{variant}"
 
 
@@ -225,18 +251,49 @@ def draw_tile(dest, name, cell_x, cell_y, origin_x=0, origin_y=0):
     return True
 
 
-def draw_player_mark(dest, cell_x, cell_y, origin_x=0, origin_y=0):
-    """Gold plate and edge so the player stays visible on hills and woods."""
-    fill_cell(dest, cell_x, cell_y, PLAYER_PLATE, origin_x, origin_y)
+def draw_dark_ground(dest, name, cell_x, cell_y, origin_x=0, origin_y=0):
+    """Draw a ground tile at 85% brightness. The sheet itself is not changed."""
+    sprite = tile_rgba(name)
+    if sprite is None:
+        return False
+    darkened = np.array(sprite, copy=True)
+    darkened[:, :, 0:3] = (
+        darkened[:, :, 0:3].astype(np.uint16) * int(GROUND_DARKEN * 100) // 100
+    ).astype(np.uint8)
+    pixel_x = origin_x + int(cell_x) * TILE_SIZE
+    pixel_y = origin_y + int(cell_y) * TILE_SIZE
+    blit_rgba(dest, darkened, pixel_x, pixel_y)
+    return True
+
+
+def draw_tile_ring(dest, cell_x, cell_y, colour, origin_x=0, origin_y=0):
+    """Draw a 1 px outline around one map cell."""
     pixel_x = origin_x + int(cell_x) * TILE_SIZE
     pixel_y = origin_y + int(cell_y) * TILE_SIZE
     edge = np.zeros((TILE_SIZE, TILE_SIZE, 4), dtype=np.uint8)
-    edge[0, :] = PLAYER_EDGE
-    edge[-1, :] = PLAYER_EDGE
-    edge[:, 0] = PLAYER_EDGE
-    edge[:, -1] = PLAYER_EDGE
+    edge[0, :] = colour
+    edge[-1, :] = colour
+    edge[:, 0] = colour
+    edge[:, -1] = colour
     blit_rgba(dest, edge, pixel_x, pixel_y)
-    return draw_tile(dest, "player", cell_x, cell_y, origin_x, origin_y)
+
+
+def draw_player_mark(dest, cell_x, cell_y, origin_x=0, origin_y=0):
+    """Draw the player, then ui.select or a cream outline on top."""
+    drawn = draw_tile(dest, "player", cell_x, cell_y, origin_x, origin_y)
+    if sheet_has("ui.select"):
+        draw_tile(dest, "ui.select", cell_x, cell_y, origin_x, origin_y)
+    else:
+        draw_tile_ring(dest, cell_x, cell_y, PLAYER_RING, origin_x, origin_y)
+    return drawn
+
+
+def draw_enemy_mark(dest, cell_x, cell_y, origin_x=0, origin_y=0):
+    """ui.target, or a thin red outline when that sprite is missing."""
+    if sheet_has("ui.target"):
+        return draw_tile(dest, "ui.target", cell_x, cell_y, origin_x, origin_y)
+    draw_tile_ring(dest, cell_x, cell_y, ENEMY_RING, origin_x, origin_y)
+    return True
 
 
 def _neighbour_bits(mask, x, y):
@@ -286,12 +343,33 @@ def river_tile_name(river, x, y):
     return "water.river.ns"
 
 
+def _hills_interior(local_map, x, y):
+    """True when north, east, south and west are all hills."""
+    height = local_map["height"]
+    width = local_map["width"]
+    for dx, dy in ((0, -1), (1, 0), (0, 1), (-1, 0)):
+        nx, ny = x + dx, y + dy
+        if not (0 <= nx < width and 0 <= ny < height):
+            return False
+        if local_map["terrain"][ny][nx] != "hills":
+            return False
+    return True
+
+
 def local_ground_name(local_map, x, y, seed):
     """Ground tile for one slice local-map cell."""
     if local_map["river"][y][x]:
         river = np.array(local_map["river"], dtype=bool)
         return river_tile_name(river, x, y)
-    return terrain_tile_name(local_map["terrain"][y][x], x, y, seed)
+    terrain_id = local_map["terrain"][y][x]
+    # Soft hills fill the inside of a patch. Rocky hills stay on edges and peaks.
+    # If the soft tiles are missing, every hill cell keeps the rocky art.
+    if terrain_id == "hills" and _hills_interior(local_map, x, y):
+        variant = terrain_variant(x, y, seed, weighted=True)
+        soft = f"terrain.hills.soft.{variant}"
+        if sheet_has(soft):
+            return soft
+    return terrain_tile_name(terrain_id, x, y, seed, weighted=True)
 
 
 def region_terrain_id(region, x, y):
@@ -420,6 +498,11 @@ def game_tile_names():
         "building.church",
         "building.forge",
         "building.workshop",
+        "terrain.hills.soft.1",
+        "terrain.hills.soft.2",
+        "terrain.hills.soft.3",
+        "ui.select",
+        "ui.target",
     ])
     return names
 
@@ -460,7 +543,7 @@ def paint_local_tiles(pixels, game, cam_x, cam_y, map_left, map_top, map_width, 
             if not (0 <= x < local["width"] and 0 <= y < local["height"]):
                 continue
             name = local_ground_name(local, x, y, seed)
-            if draw_tile(pixels, name, col, row, origin_x, origin_y):
+            if draw_dark_ground(pixels, name, col, row, origin_x, origin_y):
                 painted.add((col, row))
 
     # Settlement buildings, drawn from the top-left cell.
@@ -505,6 +588,9 @@ def paint_local_tiles(pixels, game, cam_x, cam_y, map_left, map_top, map_width, 
         if has_tile(name):
             fill_cell(pixels, sx, sy, PLATE_COLOUR, origin_x, origin_y)
             draw_tile(pixels, name, sx, sy, origin_x, origin_y)
+            near = max(abs(enemy["x"] - game.player["x"]), abs(enemy["y"] - game.player["y"])) <= 8
+            if near:
+                draw_enemy_mark(pixels, sx, sy, origin_x, origin_y)
             painted.add((sx, sy))
 
     px, py = screen_cell(game.player["x"], game.player["y"])
