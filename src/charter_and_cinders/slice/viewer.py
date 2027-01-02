@@ -483,7 +483,9 @@ class SliceViewer:
         hours = self.game.hours
         reputation = self.game.player["reputation"]
         met = npc in (self.game.met_npcs or [])
-        heir_line = self.game.generation > 1 and not met
+        married_spouse = npc == "spouse" and bool(self.game.player.get("married"))
+        # A married player's own spouse is never the heir-visit greeting.
+        heir_line = self.game.generation > 1 and not met and not married_spouse
         dialogue.open_talk(npc, first=not met and not heir_line, heir=heir_line)
         self.dialogue_guard_until = time.monotonic() + INPUT_GUARD_SECONDS
         # Talking spends no time and never changes reputation.

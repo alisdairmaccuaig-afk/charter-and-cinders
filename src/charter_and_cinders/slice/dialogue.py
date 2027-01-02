@@ -9,6 +9,7 @@ from charter_and_cinders.slice.data import (
     slice_config,
     slice_dialogue,
     slice_replies,
+    slice_story,
     trait_by_name,
 )
 
@@ -155,6 +156,79 @@ def speaker_name(game, npc, spouse_name=None):
         player = game.player or {}
         return f"{player.get('name', '')} {game.house_name} (You)"[:40]
     return ROLE_NAMES.get(npc, npc)[:40]
+
+
+def gender_for_name(name):
+    """Guess male or female from the story name lists, or None."""
+    if not name:
+        return None
+    names = slice_story().get("first_names") or {}
+    if name in (names.get("female") or []):
+        return "female"
+    if name in (names.get("male") or []):
+        return "male"
+    return None
+
+
+def spouse_name_from_save(game):
+    """The living player's spouse name, from the player or a marriage deed."""
+    player = game.player or {}
+    if player.get("spouse"):
+        return player["spouse"]
+    for deed in player.get("deeds") or []:
+        text = str(deed)
+        if text.startswith("marrying "):
+            return text[len("marrying "):]
+    return None
+
+
+def parent_spouse_from_family(game):
+    """Rebuild the dead parent's spouse from the family record."""
+    parent_name = (game.player or {}).get("parent")
+    if not parent_name:
+        return None
+    for person in game.family or []:
+        if person.get("name") != parent_name:
+            continue
+        spouse = person.get("spouse")
+        if not spouse:
+            return None
+        gender = gender_for_name(spouse)
+        if gender is None:
+            parent_gender = gender_for_name(parent_name)
+            gender = "female" if parent_gender == "male" else "male"
+        return {"name": spouse, "gender": gender, "alive": True}
+    return None
+
+
+def restore_legacy_dialogue(game):
+    """Fill spouse names and dialogue flags that older saves never stored.
+
+    A married heir must already know their own spouse, so Talk uses the
+    married lines. The heir's first village visit can still play once,
+    spoken by the named spouse of the dead parent when that record exists.
+    """
+    player = game.player
+    if player is None:
+        return
+    if player.get("married"):
+        name = spouse_name_from_save(game)
+        if name and not player.get("spouse"):
+            player["spouse"] = name
+        if player.get("spouse") and player.get("spouse_gender") not in ("male", "female"):
+            guessed = gender_for_name(player["spouse"])
+            if guessed is None and player.get("gender") in ("male", "female"):
+                guessed = "female" if player["gender"] == "male" else "male"
+            player["spouse_gender"] = guessed
+        if player.get("spouse"):
+            met = list(game.met_npcs or [])
+            if "spouse" not in met:
+                met.append("spouse")
+            game.met_npcs = met
+    if game.generation > 1 and not game.parent_spouse:
+        record = parent_spouse_from_family(game)
+        if record:
+            game.parent_spouse = record
 
 
 def living_parent_spouse(game):

@@ -1,5 +1,6 @@
 """Checks for slice dialogue, marriage confirmation and save follow-ups."""
 
+import json
 import os
 import random
 from pathlib import Path
@@ -33,7 +34,7 @@ from charter_and_cinders.slice.dialogue_ui import (
     page_counter,
     top_bar_title,
 )
-from charter_and_cinders.slice.game import new_game, pick_settlement
+from charter_and_cinders.slice.game import SliceGame, new_game, pick_settlement
 from charter_and_cinders.slice.save import (
     load_game,
     save_game,
@@ -640,6 +641,121 @@ def test_exhausted_rumours_are_labelled_as_repeats():
     controller.choose(0)
     shown = " ".join(line for page in controller.pages for line in page)
     assert "No new rumours today." in shown
+
+
+def _viewer_from_game(game):
+    """A slice viewer already holding this loaded game."""
+    os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+    from charter_and_cinders.slice.viewer import SliceViewer
+
+    viewer = SliceViewer(seed=game.world.seed)
+    viewer.game = game
+    viewer.screen = game.screen
+    viewer.dialogue = DialogueController(game)
+    return viewer
+
+
+def _load_fixture_game(name):
+    """Rebuild a slice game from a packaged save fixture."""
+    from charter_and_cinders.settlements import place_settlements
+    from charter_and_cinders.slice.viewer import _settlement_from_save
+
+    data = json.loads((HERE / "tests" / "fixtures" / "saves" / name).read_text(encoding="utf-8"))
+    world = World(data["world_seed"])
+    site = _settlement_from_save(place_settlements(world), data)
+    return data, SliceGame.from_dict(data, world, site)
+
+
+def _married_heir_legacy_save(fixture_name, spouse_name, spouse_gender):
+    """Turn a later-generation fixture into a married heir save with no dialogue state."""
+    data, game = _load_fixture_game(fixture_name)
+    data = json.loads(json.dumps(data))
+    data["player"] = dict(data["player"])
+    data["player"]["married"] = True
+    data["player"]["spouse"] = spouse_name
+    data["player"]["spouse_gender"] = spouse_gender
+    for key in (
+        "parent_spouse",
+        "met_npcs",
+        "heir_greeting_done",
+        "settlement_visited",
+        "pending_birth",
+        "rumour_day",
+        "rumour_index",
+        "heard_rumours",
+        "dialogue_history",
+        "seen_pages",
+    ):
+        data.pop(key, None)
+    return data, game.world, game.settlement
+
+
+def test_legacy_married_heir_talk_uses_named_spouse_lines():
+    cases = (
+        ("pr10_03_after_succession.json", "Malcolm", "male"),
+        ("current_03_after_succession.json", "Aldric", "male"),
+    )
+    for fixture, spouse_name, spouse_gender in cases:
+        data, world, settlement = _married_heir_legacy_save(fixture, spouse_name, spouse_gender)
+        assert save_looks_complete(data)
+        game = SliceGame.from_dict(data, world, settlement)
+        assert game.generation > 1
+        assert game.player["married"] is True
+        assert game.player["spouse"] == spouse_name
+        assert "spouse" in game.met_npcs
+        # First village visit still greets the heir, spoken by the named parent spouse.
+        parent_spouse = game.parent_spouse
+        assert parent_spouse and parent_spouse["name"]
+        scene = settlement_entry_scene(game)
+        assert scene == {"kind": "heir", "npc": "spouse"}
+        greeting = DialogueController(game)
+        greeting.open_talk("spouse", heir=True)
+        assert greeting.speaker == parent_spouse["name"]
+        heir_text = " ".join(line for page in greeting.pages for line in page)
+        assert "head of the house" in heir_text
+        game.heir_greeting_done = True
+        game.settlement_visited = True
+        game.screen = "settlement"
+        # Manual Talk to the heir's own spouse uses the married lines and name.
+        viewer = _viewer_from_game(game)
+        viewer._start_talk("spouse")
+        talk = viewer.dialogue
+        assert talk.speaker == f"{spouse_name} | Spouse"
+        assert talk.npc_key == "married_greeting"
+        spoken = " ".join(line for page in talk.pages for line in page)
+        assert "head of the house" not in spoken
+        labels = [reply["label"] for reply in talk.replies]
+        assert "How are you keeping?" in labels
+        assert "Walk with me a while." not in labels
+        # A second Talk stays on the married lines.
+        talk.close()
+        viewer._start_talk("spouse")
+        assert viewer.dialogue.speaker == f"{spouse_name} | Spouse"
+        assert viewer.dialogue.npc_key == "married_greeting"
+
+
+def test_legacy_heir_first_visit_is_not_repeated_after_it_plays():
+    data, _game = _load_fixture_game("pr10_03_after_succession.json")
+    world = _game.world
+    settlement = _game.settlement
+    loaded = SliceGame.from_dict(data, world, settlement)
+    assert loaded.parent_spouse["name"] == "Nessa"
+    assert settlement_entry_scene(loaded) == {"kind": "heir", "npc": "spouse"}
+    loaded.heir_greeting_done = True
+    loaded.settlement_visited = True
+    assert settlement_entry_scene(loaded) is None
+
+
+def test_new_game_dialogue_state_stays_empty():
+    game = _house(41)
+    assert game.met_npcs == []
+    assert game.parent_spouse is None
+    assert game.heir_greeting_done is False
+    data = game.to_dict()
+    loaded = type(game).from_dict(data, game.world, game.settlement)
+    assert loaded.met_npcs == []
+    assert loaded.parent_spouse is None
+    assert loaded.player["spouse"] is None
 
 
 def test_schema_unwraps_nested_optional_obituary():

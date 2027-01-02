@@ -1355,6 +1355,9 @@ class SliceGame:
         game.seen_pages = list(data.get("seen_pages") or [])
         if game.player is not None and "spouse_gender" not in game.player:
             game.player["spouse_gender"] = None
+        from charter_and_cinders.slice.dialogue import restore_legacy_dialogue
+
+        restore_legacy_dialogue(game)
         return game
 
 
